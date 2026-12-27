@@ -16,37 +16,36 @@ sealed class ImageSource {
 object ImageUtils {
 
     fun decodeScaled(context: Context, source: ImageSource, maxDim: Int = 2200): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        when (source) {
-            is ImageSource.FromFile -> BitmapFactory.decodeFile(source.file.absolutePath, bounds)
-            is ImageSource.FromUri -> context.contentResolver.openInputStream(source.uri)
-                ?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        }
-
+        val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val rotation = when (source) {
-            is ImageSource.FromFile ->
+            is ImageSource.FromFile -> {
+                BitmapFactory.decodeFile(source.file.absolutePath, optsBounds)
                 runCatching { ExifInterface(source.file.absolutePath).rotationDegrees }.getOrDefault(0)
-            is ImageSource.FromUri ->
+            }
+            is ImageSource.FromUri -> {
+                context.contentResolver.openInputStream(source.uri)?.use {
+                    BitmapFactory.decodeStream(it, null, optsBounds)
+                }
                 context.contentResolver.openInputStream(source.uri)?.let {
                     runCatching { ExifInterface(it).rotationDegrees }.getOrDefault(0)
                 } ?: 0
+            }
         }
 
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) sample *= 2
+        while (optsBounds.outWidth / (sample * 2) >= maxDim || optsBounds.outHeight / (sample * 2) >= maxDim) sample *= 2
 
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
         val raw: Bitmap? = when (source) {
-            is ImageSource.FromFile -> BitmapFactory.decodeFile(source.file.absolutePath, opts)
+            is ImageSource.FromFile -> BitmapFactory.decodeFile(source.file.absolutePath, decodeOpts)
             is ImageSource.FromUri -> context.contentResolver.openInputStream(source.uri)
-                ?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
         } ?: return null
 
-        if (rotation != 0) {
+        return if (rotation != 0) {
             val m = Matrix().apply { postRotate(rotation.toFloat()) }
-            return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-        }
-        return raw
+            Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+        } else raw
     }
 
     fun crop(src: Bitmap, left: Int, top: Int, right: Int, bottom: Int): Bitmap {

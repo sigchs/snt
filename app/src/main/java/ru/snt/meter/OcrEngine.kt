@@ -5,7 +5,7 @@ import android.graphics.RectF
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.russian.RussianTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -14,7 +14,7 @@ data class OcrResult(val boxes: List<RecognizedBox>, val candidates: List<String
 
 object OcrEngine {
     private val client by lazy {
-        TextRecognition.getClient(RussianTextRecognizerOptions.Builder().build())
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     suspend fun recognize(bitmap: Bitmap): OcrResult = withContext(Dispatchers.IO) {
@@ -40,7 +40,7 @@ object OcrEngine {
         OcrResult(boxes, seen.toList())
     }
 
-    // Типичные подмены OCR: О/о/D → 0, l/I/| → 1, З → 3, S → 5, б → 6, Т → 7, В/B → 8 и т.д.
+    // Типичные подмены OCR: О/о/D -> 0, l/I -> 1, З -> 3, S -> 5, б -> 6, Т -> 7, В/B -> 8 и т.д.
     private val subst = mapOf(
         'О' to '0', 'о' to '0', 'O' to '0', 'o' to '0', 'D' to '0', 'Q' to '0', 'U' to '0',
         'l' to '1', 'I' to '1', '|' to '1', 'i' to '1', '!' to '1', '[' to '1', ']' to '1',

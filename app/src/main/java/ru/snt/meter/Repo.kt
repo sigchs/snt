@@ -11,14 +11,14 @@ data class Reading(
     val tariff: Int,          // 1 — однотарифный, 2 — двухтарифный
     val t1: Long?,            // Т1 или показание однотарифного
     val t2: Long?,            // Т2 (null у однотарифного)
-    val total: Long?,         // сумма
+    val total: Long?,         // сумма или показание
     val timestamp: Long,
     val manualEdit: Boolean
 )
 
 object Repo {
     // Список участков: 0..220, при этом 174 идёт двумя записями.
-    // Если нужно по-другому — правьте только здесь.
+    // Если нужна другая нумерация — правьте только здесь.
     val plots: List<String> by lazy {
         buildList {
             for (i in 0..220) {

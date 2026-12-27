@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
@@ -43,8 +45,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.snt.meter.ImageSource
 import ru.snt.meter.ImageUtils
-import kotlin.math.abs
-import kotlin.math.sqrt
 
 class CropRect(var l: Float, var t: Float, var r: Float, var b: Float)
 
@@ -86,19 +86,33 @@ fun CropScreen(source: ImageSource, onDone: (Bitmap) -> Unit, onCancel: () -> Un
                     .pointerInput(Unit) {
                         var handle = -1
                         detectDragGestures(
-                            onDragStart = { pos -> handle = nearestHandle(pos, viewSize.value, crop) },
-                            onDrag = { change, _ ->
+                            onDragStart = { pos ->
+                                handle = nearestHandle(pos, viewSize.value, crop)
+                            },
+                            onDrag = { change, dragAmount ->
                                 change.consume()
                                 if (handle >= 0 && viewSize.value.width > 0) {
                                     val sw = viewSize.value.width.toFloat()
                                     val sh = viewSize.value.height.toFloat()
-                                    val x = (change.position.x / sw).coerceIn(0f, 1f)
-                                    val y = (change.position.y / sh).coerceIn(0f, 1f)
+                                    val dx = dragAmount.x / sw
+                                    val dy = dragAmount.y / sh
                                     when (handle) {
-                                        0 -> { crop.l = x.coerceIn(0f, crop.r - 0.05f); crop.t = y.coerceIn(0f, crop.b - 0.05f) }
-                                        1 -> { crop.r = x.coerceIn(crop.l + 0.05f, 1f); crop.t = y.coerceIn(0f, crop.b - 0.05f) }
-                                        2 -> { crop.l = x.coerceIn(0f, crop.r - 0.05f); crop.b = y.coerceIn(crop.t + 0.05f, 1f) }
-                                        3 -> { crop.r = x.coerceIn(crop.l + 0.05f, 1f); crop.b = y.coerceIn(crop.t + 0.05f, 1f) }
+                                        0 -> {
+                                            crop.l = (crop.l + dx).coerceIn(0f, crop.r - 0.05f)
+                                            crop.t = (crop.t + dy).coerceIn(0f, crop.b - 0.05f)
+                                        }
+                                        1 -> {
+                                            crop.r = (crop.r + dx).coerceIn(crop.l + 0.05f, 1f)
+                                            crop.t = (crop.t + dy).coerceIn(0f, crop.b - 0.05f)
+                                        }
+                                        2 -> {
+                                            crop.l = (crop.l + dx).coerceIn(0f, crop.r - 0.05f)
+                                            crop.b = (crop.b + dy).coerceIn(crop.t + 0.05f, 1f)
+                                        }
+                                        3 -> {
+                                            crop.r = (crop.r + dx).coerceIn(crop.l + 0.05f, 1f)
+                                            crop.b = (crop.b + dy).coerceIn(crop.t + 0.05f, 1f)
+                                        }
                                     }
                                 }
                             }
@@ -112,7 +126,8 @@ fun CropScreen(source: ImageSource, onDone: (Bitmap) -> Unit, onCancel: () -> Un
                     modifier = Modifier.fillMaxSize()
                 )
                 Canvas(Modifier.fillMaxSize()) {
-                    val sw = size.width; val sh = size.height
+                    val sw = size.width
+                    val sh = size.height
                     drawRect(
                         color = Color(0xCC0B57D0),
                         topLeft = Offset(crop.l * sw, crop.t * sh),
@@ -120,23 +135,19 @@ fun CropScreen(source: ImageSource, onDone: (Bitmap) -> Unit, onCancel: () -> Un
                         style = Stroke(width = 4f)
                     )
                     handles(crop).forEach { p ->
-                        drawCircle(Color.White, radius = 24f, center = Offset(p.first * sw, p.second * sh))
-                        drawCircle(
-                            Color(0xFF0B57D0), radius = 24f,
-                            center = Offset(p.first * sw, p.second * sh),
-                            style = Stroke(6f)
-                        )
+                        val c = Offset(p.first * sw, p.second * sh)
+                        drawCircle(Color.White, radius = 26f, center = c)
+                        drawCircle(Color(0xFF0B57D0), radius = 26f, center = c, style = Stroke(6f))
                     }
                 }
             }
         }
 
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(64.dp)) {
                 Text("Отмена", fontSize = 20.sp)
             }
-            Spacer(Modifier.size(10.dp))
             Button(
                 onClick = {
                     scope.launch {
@@ -162,12 +173,14 @@ private fun handles(c: CropRect): List<Pair<Float, Float>> =
     listOf(c.l to c.t, c.r to c.t, c.l to c.b, c.r to c.b)
 
 private fun nearestHandle(pos: Offset, size: IntSize, c: CropRect): Int {
-    val sw = size.width.toFloat(); val sh = size.height.toFloat()
+    val sw = size.width.toFloat()
+    val sh = size.height.toFloat()
     val corners = handles(c).map { Offset(it.first * sw, it.second * sh) }
-    var best = -1; var bestD = Float.MAX_VALUE
+    var best = -1
+    var bestD = Float.MAX_VALUE
     corners.forEachIndexed { i, p ->
-        val d = sqrt(abs(pos.x - p.x) * abs(pos.x - p.x) + abs(pos.y - p.y) * abs(pos.y - p.y))
+        val d = (pos.x - p.x) * (pos.x - p.x) + (pos.y - p.y) * (pos.y - p.y)
         if (d < bestD) { bestD = d; best = i }
     }
-    return if (bestD < 200f) best else -1
+    return if (bestD < 40000f) best else -1
 }

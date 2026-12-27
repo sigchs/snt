@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -39,7 +41,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.snt.meter.OcrEngine
 import ru.snt.meter.Repo
 
@@ -49,7 +53,7 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var ocr by remember { mutableStateOf<OcrEngine.OcrResult?>(null) }
-    LaunchedEffect(cropped) { ocr = OcrEngine.recognize(cropped) }
+    LaunchedEffect(cropped) { ocr = withContext(Dispatchers.IO) { OcrEngine.recognize(cropped) } }
 
     var plot by remember { mutableStateOf(Repo.plots.first()) }
     var t1 by remember { mutableStateOf("") }
@@ -73,7 +77,7 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
         Spacer(Modifier.height(10.dp))
 
         // Выбор участка прямо на экране результата (можно поменять перед сохранением)
-        ExposedPlotPicker(plot) { plot = it }
+        PlotPicker(plot) { plot = it }
 
         Spacer(Modifier.height(10.dp))
 
@@ -100,7 +104,14 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
                 }
             }
         }
-        Text("Зеленые рамки — что распознала камера", fontSize = 13.sp, color = Color.Gray)
+        if (ocr == null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
+                CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp)
+                Text("  Распознавание…", fontSize = 14.sp)
+            }
+        } else {
+            Text("Зелёные рамки — что распознала камера", fontSize = 13.sp, Color.Gray)
+        }
 
         Spacer(Modifier.height(10.dp))
 
@@ -114,14 +125,10 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
                 items(candidates) { c ->
                     OutlinedButton(
                         onClick = {
-                            if (twoTariff) {
-                                when {
-                                    t1.isEmpty() -> t1 = c
-                                    t2.isEmpty() -> t2 = c
-                                    else -> total = c
-                                }
-                            } else {
-                                total = c
+                            when {
+                                twoTariff && t1.isEmpty() -> t1 = c
+                                twoTariff && t2.isEmpty() -> t2 = c
+                                else -> total = c
                             }
                         },
                         modifier = Modifier.padding(4.dp).height(48.dp)

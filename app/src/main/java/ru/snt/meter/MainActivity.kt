@@ -19,8 +19,8 @@ import ru.snt.meter.ui.MainScreen
 import ru.snt.meter.ui.ResultScreen
 
 sealed class Screen {
-    data object Main : Screen()
-    data object Camera : Screen()
+    object Main : Screen()
+    object Camera : Screen()
     data class Crop(val source: ImageSource) : Screen()
     data class Result(val cropped: Bitmap) : Screen()
 }

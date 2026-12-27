@@ -16,7 +16,7 @@ object Exporter {
     fun buildCsv(readings: List<Reading>): String {
         val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
         val sb = StringBuilder("\uFEFF") // BOM, чтобы Excel понял кириллицу
-        sb.append("Участок;Дата;Тип счетчика;Т1;Т2;Сумма;Введено вручную\n")
+        sb.append("Участок;Дата;Тип счётчика;Т1;Т2;Сумма;Введено вручную\n")
         readings.sortedBy { Repo.plots.indexOf(it.plot) }
             .distinctBy { it.plot }
             .forEach { r ->
@@ -28,25 +28,26 @@ object Exporter {
         return sb.toString()
     }
 
+    // Возвращает описание, куда сохранился файл, или null при ошибке.
     fun export(context: Context, readings: List<Reading>): String? {
         val month = SimpleDateFormat("MM-yyyy", Locale.getDefault()).format(Date())
         val fileName = "Показания_$month.csv"
         val data = buildCsv(readings).toByteArray(Charsets.UTF_8)
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        return if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.MIME_TYPE, "text/csv")
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: return null
-            context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
-            "Загрузки/$fileName"
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+            resolver.openOutputStream(uri)?.use { it.write(data) } ?: return null
+            "папка «Загрузки»"
         } else {
-            // Android 8–9: пишем в папку приложения, её видно в любом проводнике
             val dir = context.getExternalFilesDir(null) ?: return null
-            File(dir, fileName).writeBytes(data)
-            "Android/data/ru.snt.meter/files/$fileName"
+            val file = File(dir, fileName)
+            file.writeBytes(data)
+            file.absolutePath
         }
     }
 }

@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -56,9 +55,7 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        granted = it
-    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(Manifest.permission.CAMERA) }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -68,26 +65,24 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
     val imageCapture = remember {
         ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
     }
-    var camera by remember { mutableStateOf<Camera?>(null) }
+    var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     var torch by remember { mutableStateOf(false) }
 
-    LaunchedEffect(torch, camera) { camera?.cameraControl?.enableTorch(torch) }
+    LaunchedEffect(torch) { camera?.cameraControl?.enableTorch(torch) }
 
     if (!granted) {
         Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.size(80.dp))
+            Spacer(Modifier.weight(1f))
             Text("Нужно разрешение на камеру, чтобы снимать показания", fontSize = 20.sp)
             Spacer(Modifier.height(16.dp))
             Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }, Modifier.height(60.dp)) {
                 Text("Разрешить", fontSize = 22.sp)
             }
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = {
-                    galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                Modifier.height(56.dp)
-            ) { Text("Или выбрать из галереи", fontSize = 18.sp) }
+            OutlinedButton(onClick = {
+                galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }, Modifier.height(56.dp)) { Text("Или выбрать из галереи", fontSize = 18.sp) }
+            Spacer(Modifier.weight(1f))
         }
         return
     }
@@ -129,14 +124,14 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
         // Затвор
         Button(
             onClick = {
-                val file = File(context.cacheDir, "capture_${System.currentTimeMillis()}.jpg")
+                val file = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
                 imageCapture.takePicture(
                     ImageCapture.OutputFileOptions.Builder(file).build(),
                     mainExecutor,
                     object : ImageCapture.OnImageSavedCallback {
                         override fun onImageSaved(result: ImageCapture.OutputFileResults) = onFileCaptured(file)
                         override fun onError(e: ImageCaptureException) {
-                            Toast.makeText(context, "Ошибка съемки: ${e.message}", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Ошибка съёмки: " + e.message, Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
