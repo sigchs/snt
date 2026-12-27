@@ -22,7 +22,7 @@ object XlsxWriter {
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <cols>""").append(colsXml).append("</cols><sheetData>")
         rows.forEachIndexed { rIdx, row ->
-            sb.append("""<row r="""").append(rIdx + 1).append("">")
+            sb.append("<row r=\"").append(rIdx + 1).append("\">")
             row.forEachIndexed { cIdx, v ->
                 val ref = colName(cIdx) + (rIdx + 1)
                 val esc = v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
