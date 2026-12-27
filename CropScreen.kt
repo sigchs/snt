@@ -90,22 +90,23 @@ fun CropScreen(bitmap: Bitmap, onDone: (Bitmap) -> Unit, onCancel: () -> Unit) {
                     right = r.right * scale + dx,
                     bottom = r.bottom * scale + dy
                 )
-                val shown = manualCrop ?: zone
+                // авто-рамка скрывается, как только пользователь начал обводить
+                val shown = if (dragPoints.size > 2) null else (manualCrop ?: zone)
                 if (shown != null) {
                     val sr = toScreen(shown)
                     // мягкая заливка выбранной области
                     drawRect(frameColor.copy(alpha = 0.10f), topLeft = sr.topLeft, size = sr.size)
                     // толстая бледно-фиолетовая рамка
                     drawRect(frameColor, topLeft = sr.topLeft, size = sr.size,
-                        style = Stroke(width = 8.dp.toPx()))
+                        style = Stroke(width = 12.dp.toPx()))
                     // тонкая белая сердцевина — рамка видна на любом фоне
                     drawRect(Color.White, topLeft = sr.topLeft, size = sr.size,
-                        style = Stroke(width = 2.dp.toPx()))
+                        style = Stroke(width = 3.dp.toPx()))
                 }
                 if (dragPoints.size > 1) {
                     for (i in 0 until dragPoints.size - 1) {
                         drawLine(frameColor, dragPoints[i], dragPoints[i + 1],
-                            strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
+                            strokeWidth = 10.dp.toPx(), cap = StrokeCap.Round)
                     }
                 }
             }

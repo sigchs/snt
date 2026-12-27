@@ -95,10 +95,17 @@ object OcrEngine {
         // вся строка подряд — только если это допустимое число
         val joined = digitsOf(work)
         if (isValidReading(joined)) out.add(joined)
-        return out.toList()
+        // ведущие нули не вставляются: "0236" -> "236", "060088" -> "60088"
+        return out.map { it.trimStart('0') }.filter { it.isNotEmpty() }.distinct()
     }
 
-    private class OcrLine(val text: String, val cyFrac: Float, val hFrac: Float)
+    private class OcrLine(
+        val text: String,
+        val lFrac: Float, val tFrac: Float, val rFrac: Float, val bFrac: Float
+    ) {
+        val cyFrac: Float get() = (tFrac + bFrac) / 2f
+        val hFrac: Float get() = bFrac - tFrac
+    }
 
     private suspend fun recognizeLines(bmp: Bitmap): List<OcrLine> {
         val image = InputImage.fromBitmap(bmp, 0)
@@ -109,11 +116,13 @@ object OcrEngine {
                     val t = ln.text
                     if (t.isBlank()) return@mapNotNull null
                     val bb = ln.boundingBox
-                    if (bb == null) OcrLine(t, 0.5f, 0f)
+                    if (bb == null) OcrLine(t, 0f, 0.45f, 1f, 0.55f)
                     else OcrLine(
                         t,
-                        (bb.top + bb.bottom) / 2f / bmp.height,
-                        (bb.bottom - bb.top).toFloat() / bmp.height
+                        bb.left.toFloat() / bmp.width,
+                        bb.top.toFloat() / bmp.height,
+                        bb.right.toFloat() / bmp.width,
+                        bb.bottom.toFloat() / bmp.height
                     )
                 }
             } catch (e: Exception) {
@@ -288,17 +297,32 @@ object OcrEngine {
      */
     fun rankedFor(candidates: List<String>, expected: String?, sibling: String?): List<String> {
         var list = candidates
+        // 1) короткие обрывки (1-2 цифры) отсеиваются, если есть кандидаты длиннее
         if (list.any { it.length >= 3 }) {
             val kept = list.filter { it.length >= 3 }
             if (kept.isNotEmpty()) list = kept
         }
-        if (!expected.isNullOrEmpty()) {
-            val hit = list.firstOrNull { it == expected }
-            if (hit != null) list = listOf(hit) + list.filterNot { it == hit }
-        }
+        // 2) разрядность соседнего поля: Т1 и Т2 обычно одной длины
         if (!sibling.isNullOrEmpty()) {
             val sl = sibling.length
             list = list.sortedByDescending { if (it.length == sl) 1 else 0 }
+        }
+        // 3) вариант, являющийся началом более длинного, уступает ему: "236" после "2368"
+        list = list.sortedByDescending { v ->
+            list.any { it != v && it.length > v.length && it.startsWith(v) }
+        }
+        // 4) подъём ожидания — последним шагом, чтобы совпавший вариант
+        //    гарантированно остался первым
+        val exp = expected?.toLongOrNull()
+        if (exp != null && list.isNotEmpty()) {
+            val exact = list.firstOrNull { it.toLongOrNull() == exp }
+            if (exact != null) return listOf(exact) + list.filterNot { it == exact }
+            // расхождение на единицы — почти всегда отброшенные дробные части Т1/Т2
+            val tol = maxOf(5L, exp / 1000)
+            val near = list.mapNotNull { v -> v.toLongOrNull()?.let { it to v } }
+                .filter { (v, _) -> kotlin.math.abs(v - exp) <= tol }
+                .minByOrNull { (v, _) -> kotlin.math.abs(v - exp) }
+            if (near != null) return listOf(near.second) + list.filterNot { it == near.second }
         }
         return list
     }
@@ -316,44 +340,98 @@ object OcrEngine {
         "60", "50", "610", "220", "240", "1021", "2021", "1450"
     )
 
+    /** Доля букв и цифр в строке — для штрафа строк-этикеток. */
+    private fun lettersOf(s: String) = s.count { it.isLetter() }
+    private fun digitsCountOf(s: String) = s.count { it.isDigit() }
+
+    /** Кроп одной строки из исходного кадра с запасом по краям. */
+    private fun cropLine(src: Bitmap, ln: OcrLine): Bitmap? {
+        val padX = src.width / 20
+        val padY = src.height / 20
+        val l = max(0, (ln.lFrac * src.width).roundToInt() - padX)
+        val t = max(0, (ln.tFrac * src.height).roundToInt() - padY)
+        val r = min(src.width, (ln.rFrac * src.width).roundToInt() + padX)
+        val b = min(src.height, (ln.bFrac * src.height).roundToInt() + padY)
+        if (r - l < 10 || b - t < 6) return null
+        return Bitmap.createBitmap(src, l, t, r - l, b - t)
+    }
+
+    private fun scaleTo(src: Bitmap, targetH: Int): Bitmap {
+        if (src.height >= targetH || src.height <= 0) return src
+        val k = targetH.toFloat() / src.height
+        return Bitmap.createScaledBitmap(
+            src,
+            (src.width * k).roundToInt().coerceAtLeast(src.width),
+            targetH, true
+        )
+    }
+
     /**
-     * Распознавание по всем проходам.
-     * Варианты ранжируются: длина числа (4..6 цифр), положение строки в кадре
-     * (показания обычно выше служебных надписей) и высота строки (крупные цифры дисплея
-     * надёжнее мелких надписей на корпусе). Лучший вариант идёт первым.
+     * Распознавание в два слоя.
+     * Слой 1 — кадры целиком (оригинал, ч/б, инверсия, бинаризация, без красной дробной
+     * части механического счётчика): даёт строки и грубые варианты.
+     * Слой 2 — каждая найденная строка вырезается из кадра и распознаётся отдельно
+     * в крупном масштабе (высота строки ~150px) в трёх вариантах: одна строка крупных
+     * цифр ML Kit читает несравнимо надёжнее, чем весь кадр вместе с этикетками.
+     * Строки, где букв не меньше, чем цифр («ГОСТ 31818.11-2012», «230V 50Hz 5(60)A»),
+     * теряют вес — это этикетка, а не показания.
      */
     suspend fun recognize(src: Bitmap): OcrOutput = withContext(Dispatchers.IO) {
         val acc = LinkedHashMap<String, Double>()
         val seen = HashMap<String, Int>()
-        passes(src).forEachIndexed { idx, bmp ->
-            val wPass = if (idx < 4) 1.0 else 0.6
-            val lines = recognizeLines(bmp)
-            lines.forEach { ln ->
-                validNumbers(ln.text).forEach { n ->
-                    val base = when {
-                        n.length >= 5 -> 60.0
-                        n.length == 4 -> 50.0
-                        n.length == 3 -> 25.0
-                        else -> 8.0
-                    }
-                    val topBonus = (1.0 - ln.cyFrac) * 20.0
-                    val hBonus = (ln.hFrac.coerceAtMost(0.25) / 0.25) * 15.0
-                    val s = (base + topBonus + hBonus) * wPass * noiseFactor(n)
-                    if (s > (acc[n] ?: 0.0)) acc[n] = s
-                    seen[n] = (seen[n] ?: 0) + 1
+
+        fun add(n: String, score: Double) {
+            if (!isValidReading(n)) return
+            val w = score * noiseFactor(n)
+            if (w > (acc[n] ?: 0.0)) acc[n] = w
+            seen[n] = (seen[n] ?: 0) + 1
+        }
+
+        fun scoreNumbers(text: String, lineW: Double, cyFrac: Float, hFrac: Float) {
+            val letters = lettersOf(text)
+            val digitCount = digitsCountOf(text)
+            val letterMul = if (letters >= 3 && letters > digitCount) 0.3 else 1.0
+            validNumbers(text).forEach { num ->
+                val base = when {
+                    num.length >= 5 -> 60.0
+                    num.length == 4 -> 50.0
+                    num.length == 3 -> 25.0
+                    else -> 8.0
                 }
-            }
-            // все цифры строки подряд — как один вариант
-            validNumbers(lines.joinToString(" ") { it.text }).forEach { j ->
-                val s = when {
-                    j.length >= 5 -> 55.0
-                    j.length == 4 -> 45.0
-                    else -> 10.0
-                } * noiseFactor(j)
-                if (s > (acc[j] ?: 0.0)) acc[j] = s
-                seen[j] = (seen[j] ?: 0) + 1
+                val topBonus = (1.0 - cyFrac) * 20.0
+                val hBonus = (hFrac.coerceAtMost(0.25) / 0.25) * 15.0
+                add(num, (base + topBonus + hBonus) * lineW * letterMul)
             }
         }
+
+        // слой 1: кадры целиком (вес 0.5 — грубый запас)
+        passes(src).forEach { bmp ->
+            val lines = recognizeLines(bmp)
+            lines.forEach { ln ->
+                scoreNumbers(ln.text, 0.5, ln.cyFrac, ln.hFrac)
+            }
+            validNumbers(lines.joinToString(" ") { it.text }).forEach { j ->
+                add(j, 20.0)
+            }
+        }
+
+        // слой 2: строки отдельно, крупным планом
+        val grayFull = toGrayscale(scaleUp(src), invert = false)
+        val frameLines = recognizeLines(grayFull)
+        frameLines.forEach { ln ->
+            val crop = cropLine(src, ln) ?: return@forEach
+            val cs = scaleTo(crop, 150)
+            listOf(
+                toGrayscale(cs, invert = false),
+                toGrayscale(cs, invert = true),
+                toBinary(cs)
+            ).forEach { pass ->
+                recognizeLines(pass).forEach { sub ->
+                    scoreNumbers(sub.text, 1.2, sub.cyFrac, sub.hFrac)
+                }
+            }
+        }
+
         // вариант, прочитанный в нескольких проходах, надёжнее: поднимаем его
         val entries = acc.entries
             .map { (k, v) -> k to v + 8.0 * ((seen[k] ?: 1) - 1).coerceAtMost(3) }
@@ -367,7 +445,7 @@ object OcrEngine {
         OcrOutput(candidates.firstOrNull(), candidates.toList())
     }
 
-    private class DigitLine(val rect: android.graphics.Rect, val digits: Int) {
+    private class DigitLine    private class DigitLine(val rect: android.graphics.Rect, val digits: Int) {
         val weight: Int get() = min(digits, 6)
     }
 
@@ -377,8 +455,17 @@ object OcrEngine {
      * берётся одна самая цифровая строка (защита от выбора всего фото).
      */
     suspend fun detectZone(src: Bitmap): android.graphics.Rect? = withContext(Dispatchers.IO) {
-        val fromOriginal = detectZoneOn(src)
-        fromOriginal ?: detectZoneOn(invertedForZone(src))
+        val base = if (max(src.width, src.height) > 1600) {
+            val k = 1600f / max(src.width, src.height)
+            Bitmap.createScaledBitmap(
+                src, (src.width * k).roundToInt(), (src.height * k).roundToInt(), true
+            )
+        } else src
+        // третий резерв — бинаризованный кадр: бледный LCD Энергомеры даёт автозону
+        // только после перевода в чёрно-белое
+        detectZoneOn(base)
+            ?: detectZoneOn(invertedForZone(base))
+            ?: detectZoneOn(toBinary(base))
     }
 
     private suspend fun detectZoneOn(src: Bitmap): android.graphics.Rect? = withContext(Dispatchers.IO) {

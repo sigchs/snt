@@ -28,6 +28,8 @@ object XlsxWriter {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
             .append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
+            .append("<dimension ref=\"A1:").append(colName(nCols - 1))
+            .append(rows.size.coerceAtLeast(1)).append("\"/>")
             .append("<cols>").append(colsXml).append("</cols><sheetData>")
         rows.forEachIndexed { rIdx, row ->
             sb.append("<row r=\"").append(rIdx + 1).append("\">")

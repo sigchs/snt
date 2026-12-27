@@ -49,6 +49,10 @@ object Exporter {
         val cacheFile = File(c.cacheDir, base)
         XlsxWriter.write(cacheFile, rows, widths)
         if (cacheFile.length() == 0L) return null
+        // Android не перезаписывает файл в «Загрузках», а кладёт рядом «…(1).xlsx»:
+        // пользователь открывает старую пустую копию. Перед записью удаляем
+        // все прежние файлы этого месяца, чтобы остался только свежий
+        deleteOldCopies(c, base)
         return try {
             val cr = c.contentResolver
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -78,4 +82,26 @@ object Exporter {
 
     private fun localOnly(f: File, base: String): ExportedFile =
         ExportedFile(f, "приложение/$base")
+
+    /** Удаляет из «Загрузок» прежние файлы этого месяца: base и его дубликаты «(1)», «(2)». */
+    private fun deleteOldCopies(c: Context, base: String) {
+        try {
+            val stem = base.removeSuffix(".xlsx")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val sel = android.provider.MediaStore.Downloads.DISPLAY_NAME + " LIKE ?"
+                val args = arrayOf(stem + "%.xlsx")
+                c.contentResolver.delete(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, args
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                dir.listFiles()?.forEach { f ->
+                    if (f.name.startsWith(stem) && f.name.endsWith(".xlsx")) f.delete()
+                }
+            }
+        } catch (e: Exception) {
+            // удалить не удалось (например, после переустановки приложения) — не критично
+        }
+    }
 }

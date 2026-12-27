@@ -116,7 +116,14 @@ fun ConfirmScreen(step: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (expected != null && value.isNotEmpty() && value != expected) {
+        val expVal = expected?.toLongOrNull()
+        val entered = value.toLongOrNull()
+        // расхождение на единицы — почти всегда отброшенные дробные части Т1/Т2:
+        // предупреждаем только при существенном расхождении
+        val mismatchTol = maxOf(10L, (expVal ?: 0L) / 1000)
+        if (expVal != null && entered != null &&
+            kotlin.math.abs(entered - expVal) > mismatchTol
+        ) {
             Text("Не сходится: Т1 + Т2 = $expected",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall)
