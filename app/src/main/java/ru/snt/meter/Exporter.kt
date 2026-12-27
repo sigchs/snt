@@ -2,7 +2,9 @@ package ru.snt.meter
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 import java.text.SimpleDateFormat
@@ -11,8 +13,8 @@ import java.util.Locale
 
 object Exporter {
 
-    // Экспортируем последние показания по каждому участку — так таблица
-    // всегда актуальна. Если нужен полный журнал — уберите distinctBy ниже.
+    // Экспортируем последние показания по каждому участку.
+    // Если нужен полный журнал - уберите distinctBy ниже.
     fun buildCsv(readings: List<Reading>): String {
         val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
         val sb = StringBuilder("\uFEFF") // BOM, чтобы Excel понял кириллицу
@@ -21,33 +23,39 @@ object Exporter {
             .distinctBy { it.plot }
             .forEach { r ->
                 val type = if (r.tariff == 2) "Двухтарифный" else "Однотарифный"
-                sb.append("${r.plot};${fmt.format(Date(r.timestamp))};$type;")
-                sb.append("${r.t1 ?: ""};${r.t2 ?: ""};${r.total ?: ""};")
+                sb.append(r.plot).append(';')
+                sb.append(fmt.format(Date(r.timestamp))).append(';')
+                sb.append(type).append(';')
+                sb.append(r.t1?.toString() ?: "").append(';')
+                sb.append(r.t2?.toString() ?: "").append(';')
+                sb.append(r.total?.toString() ?: "").append(';')
                 sb.append(if (r.manualEdit) "да" else "нет").append('\n')
             }
         return sb.toString()
     }
 
-    // Возвращает описание, куда сохранился файл, или null при ошибке.
+    fun fileName(): String =
+        "Показания_" + SimpleDateFormat("MM-yyyy", Locale.getDefault()).format(Date()) + ".csv"
+
     fun export(context: Context, readings: List<Reading>): String? {
-        val month = SimpleDateFormat("MM-yyyy", Locale.getDefault()).format(Date())
-        val fileName = "Показания_$month.csv"
+        val name = fileName()
         val data = buildCsv(readings).toByteArray(Charsets.UTF_8)
 
-        return if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, "text/csv")
             }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-            resolver.openOutputStream(uri)?.use { it.write(data) } ?: return null
-            "папка «Загрузки»"
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            context.contentResolver.openOutputStream(uri)?.use { out -> out.write(data) }
+            return "Загрузки/$name"
         } else {
-            val dir = context.getExternalFilesDir(null) ?: return null
-            val file = File(dir, fileName)
-            file.writeBytes(data)
-            file.absolutePath
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            val f = File(dir, name)
+            f.writeBytes(data)
+            return "Загрузки/$name"
         }
     }
 }

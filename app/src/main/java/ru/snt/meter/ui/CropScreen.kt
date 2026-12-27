@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.snt.meter.ImageSource
 import ru.snt.meter.ImageUtils
+import kotlin.math.sqrt
 
 class CropRect(var l: Float, var t: Float, var r: Float, var b: Float)
 
@@ -70,10 +71,13 @@ fun CropScreen(source: ImageSource, onDone: (Bitmap) -> Unit, onCancel: () -> Un
     val viewSize = remember { mutableStateOf(IntSize.Zero) }
 
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("Обведите область с цифрами — распознается только она", fontSize = 18.sp)
+        Text("Обведите область с цифрами - распознается только она", fontSize = 18.sp)
         Spacer(Modifier.height(8.dp))
 
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
             val aspect = bmp.width.toFloat() / bmp.height
             val boxAspect = maxWidth.value / maxHeight.value
             val w = if (aspect > boxAspect) maxWidth else maxHeight * aspect
@@ -89,30 +93,18 @@ fun CropScreen(source: ImageSource, onDone: (Bitmap) -> Unit, onCancel: () -> Un
                             onDragStart = { pos ->
                                 handle = nearestHandle(pos, viewSize.value, crop)
                             },
-                            onDrag = { change, dragAmount ->
+                            onDrag = { change, _ ->
                                 change.consume()
-                                if (handle >= 0 && viewSize.value.width > 0) {
+                                if (handle >= 0) {
                                     val sw = viewSize.value.width.toFloat()
                                     val sh = viewSize.value.height.toFloat()
-                                    val dx = dragAmount.x / sw
-                                    val dy = dragAmount.y / sh
+                                    val x = change.position.x / sw
+                                    val y = change.position.y / sh
                                     when (handle) {
-                                        0 -> {
-                                            crop.l = (crop.l + dx).coerceIn(0f, crop.r - 0.05f)
-                                            crop.t = (crop.t + dy).coerceIn(0f, crop.b - 0.05f)
-                                        }
-                                        1 -> {
-                                            crop.r = (crop.r + dx).coerceIn(crop.l + 0.05f, 1f)
-                                            crop.t = (crop.t + dy).coerceIn(0f, crop.b - 0.05f)
-                                        }
-                                        2 -> {
-                                            crop.l = (crop.l + dx).coerceIn(0f, crop.r - 0.05f)
-                                            crop.b = (crop.b + dy).coerceIn(crop.t + 0.05f, 1f)
-                                        }
-                                        3 -> {
-                                            crop.r = (crop.r + dx).coerceIn(crop.l + 0.05f, 1f)
-                                            crop.b = (crop.b + dy).coerceIn(crop.t + 0.05f, 1f)
-                                        }
+                                        0 -> { crop.l = x.coerceIn(0f, crop.r - 0.05f); crop.t = y.coerceIn(0f, crop.b - 0.05f) }
+                                        1 -> { crop.r = x.coerceIn(crop.l + 0.05f, 1f); crop.t = y.coerceIn(0f, crop.b - 0.05f) }
+                                        2 -> { crop.l = x.coerceIn(0f, crop.r - 0.05f); crop.b = y.coerceIn(crop.t + 0.05f, 1f) }
+                                        3 -> { crop.r = x.coerceIn(crop.l + 0.05f, 1f); crop.b = y.coerceIn(crop.t + 0.05f, 1f) }
                                     }
                                 }
                             }
@@ -135,16 +127,18 @@ fun CropScreen(source: ImageSource, onDone: (Bitmap) -> Unit, onCancel: () -> Un
                         style = Stroke(width = 4f)
                     )
                     handles(crop).forEach { p ->
-                        val c = Offset(p.first * sw, p.second * sh)
-                        drawCircle(Color.White, radius = 26f, center = c)
-                        drawCircle(Color(0xFF0B57D0), radius = 26f, center = c, style = Stroke(6f))
+                        drawCircle(Color.White, radius = 24f, center = Offset(p.first * sw, p.second * sh))
+                        drawCircle(
+                            Color(0xFF0B57D0), radius = 24f,
+                            center = Offset(p.first * sw, p.second * sh), style = Stroke(6f)
+                        )
                     }
                 }
             }
         }
 
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(64.dp)) {
                 Text("Отмена", fontSize = 20.sp)
             }
@@ -179,8 +173,10 @@ private fun nearestHandle(pos: Offset, size: IntSize, c: CropRect): Int {
     var best = -1
     var bestD = Float.MAX_VALUE
     corners.forEachIndexed { i, p ->
-        val d = (pos.x - p.x) * (pos.x - p.x) + (pos.y - p.y) * (pos.y - p.y)
+        val dx = pos.x - p.x
+        val dy = pos.y - p.y
+        val d = sqrt(dx * dx + dy * dy)
         if (d < bestD) { bestD = d; best = i }
     }
-    return if (bestD < 40000f) best else -1
+    return if (bestD < 200f) best else -1
 }

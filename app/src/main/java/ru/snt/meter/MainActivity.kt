@@ -45,14 +45,14 @@ fun SntMeterApp() {
                     onPickFromGallery = { source -> screen = Screen.Crop(source) }
                 )
                 is Screen.Camera -> CameraScreen(
-                    onFileCaptured = { file -> screen = Screen.Crop(ImageSource.FromFile(file)) },
+                    onFileCaptured = { screen = Screen.Crop(ImageSource.FromFile(it)) },
                     onGalleryPicked = { uri -> screen = Screen.Crop(ImageSource.FromUri(uri)) },
                     onCancel = { screen = Screen.Main }
                 )
                 is Screen.Crop -> CropScreen(
                     source = s.source,
                     onDone = { cropped -> screen = Screen.Result(cropped) },
-                    onCancel = { screen = Screen.Camera }
+                    onCancel = { screen = Screen.Main }
                 )
                 is Screen.Result -> ResultScreen(
                     cropped = s.cropped,

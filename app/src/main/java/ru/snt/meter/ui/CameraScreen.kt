@@ -36,11 +36,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.util.concurrent.Executor
 
@@ -52,10 +52,13 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
 
     var granted by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
         )
     }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+    }
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(Manifest.permission.CAMERA) }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -68,10 +71,13 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     var torch by remember { mutableStateOf(false) }
 
-    LaunchedEffect(torch) { camera?.cameraControl?.enableTorch(torch) }
+    LaunchedEffect(torch, camera) { camera?.cameraControl?.enableTorch(torch) }
 
     if (!granted) {
-        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Spacer(Modifier.weight(1f))
             Text("Нужно разрешение на камеру, чтобы снимать показания", fontSize = 20.sp)
             Spacer(Modifier.height(16.dp))
@@ -79,9 +85,14 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
                 Text("Разрешить", fontSize = 22.sp)
             }
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(onClick = {
-                galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }, Modifier.height(56.dp)) { Text("Или выбрать из галереи", fontSize = 18.sp) }
+            OutlinedButton(
+                onClick = {
+                    galleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                Modifier.height(56.dp)
+            ) { Text("Или выбрать из галереи", fontSize = 18.sp) }
             Spacer(Modifier.weight(1f))
         }
         return
@@ -108,7 +119,6 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Фонарик
         OutlinedButton(
             onClick = { torch = !torch },
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
@@ -121,7 +131,6 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
             modifier = Modifier.align(Alignment.TopStart).padding(16.dp).height(56.dp)
         ) { Text("Назад", fontSize = 18.sp) }
 
-        // Затвор
         Button(
             onClick = {
                 val file = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
@@ -131,7 +140,7 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
                     object : ImageCapture.OnImageSavedCallback {
                         override fun onImageSaved(result: ImageCapture.OutputFileResults) = onFileCaptured(file)
                         override fun onError(e: ImageCaptureException) {
-                            Toast.makeText(context, "Ошибка съёмки: " + e.message, Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Ошибка съёмки: ${e.message}", Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
@@ -141,10 +150,11 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp).size(96.dp)
         ) { Text("СНЯТЬ", fontSize = 16.sp) }
 
-        // Галерея
         OutlinedButton(
             onClick = {
-                galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                galleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             },
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
             modifier = Modifier.align(Alignment.BottomStart).padding(24.dp).height(64.dp)

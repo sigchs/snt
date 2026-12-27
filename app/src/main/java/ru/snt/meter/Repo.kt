@@ -8,17 +8,16 @@ import org.json.JSONObject
 
 data class Reading(
     val plot: String,
-    val tariff: Int,          // 1 — однотарифный, 2 — двухтарифный
+    val tariff: Int,          // 1 - однотарифный, 2 - двухтарифный
     val t1: Long?,            // Т1 или показание однотарифного
     val t2: Long?,            // Т2 (null у однотарифного)
-    val total: Long?,         // сумма или показание
+    val total: Long?,         // сумма
     val timestamp: Long,
     val manualEdit: Boolean
 )
 
 object Repo {
     // Список участков: 0..220, при этом 174 идёт двумя записями.
-    // Если нужна другая нумерация — правьте только здесь.
     val plots: List<String> by lazy {
         buildList {
             for (i in 0..220) {
@@ -28,7 +27,7 @@ object Repo {
     }
 
     val readings = mutableStateListOf<Reading>()
-    val tariffs = mutableStateMapOf<String, Int>()   // выбранный тариф по участку
+    val tariffs = mutableStateMapOf<String, Int>()
 
     private const val PREFS = "snt_meter"
     private const val KEY_READINGS = "readings"
@@ -78,9 +77,18 @@ object Repo {
         p.edit().putString(KEY_READINGS, arr.toString()).putString(KEY_TARIFFS, o.toString()).apply()
     }
 
-    fun latestFor(plot: String): Reading? = readings.filter { it.plot == plot }.maxByOrNull { it.timestamp }
+    fun latestFor(plot: String): Reading? =
+        readings.filter { it.plot == plot }.maxByOrNull { it.timestamp }
 
-    fun addReading(context: Context, plot: String, tariff: Int, t1: Long?, t2: Long?, total: Long?, edited: Boolean) {
+    fun addReading(
+        context: Context,
+        plot: String,
+        tariff: Int,
+        t1: Long?,
+        t2: Long?,
+        total: Long?,
+        edited: Boolean
+    ) {
         readings.add(Reading(plot, tariff, t1, t2, total, System.currentTimeMillis(), edited))
         tariffs[plot] = tariff
         save(context)

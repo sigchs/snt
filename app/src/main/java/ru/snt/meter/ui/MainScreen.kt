@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -58,53 +60,58 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
         Modifier.fillMaxSize().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("СНТ · Показания счётчиков", fontSize = 26.sp)
+        Text("СНТ · Показания счётчиков", fontSize = 26.sp, style = MaterialTheme.typography.headlineSmall)
 
         Spacer(Modifier.height(20.dp))
 
-        // ---- Участок ----
-        PlotPicker(plot) { plot = it }
+        PlotDropdown(plot) { plot = it }
 
         Spacer(Modifier.height(16.dp))
 
-        // ---- Тариф (сохраняется по участку) ----
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
                 onClick = { Repo.tariffs[plot] = 1; Repo.save(context) },
                 modifier = Modifier.weight(1f).height(58.dp),
-                colors = if (tariff == 1) ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0B57D0))
-                         else ButtonDefaults.outlinedButtonColors()
+                colors = if (tariff == 1)
+                    ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0B57D0))
+                else ButtonDefaults.outlinedButtonColors()
             ) { Text("Однотарифный", fontSize = 18.sp) }
 
             OutlinedButton(
                 onClick = { Repo.tariffs[plot] = 2; Repo.save(context) },
                 modifier = Modifier.weight(1f).height(58.dp),
-                colors = if (tariff == 2) ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0B57D0))
-                         else ButtonDefaults.outlinedButtonColors()
+                colors = if (tariff == 2)
+                    ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0B57D0))
+                else ButtonDefaults.outlinedButtonColors()
             ) { Text("Двухтарифный", fontSize = 18.sp) }
         }
 
         Spacer(Modifier.height(20.dp))
 
-        // ---- Действия ----
-        Button(onClick = onStartCamera, modifier = Modifier.fillMaxWidth().height(72.dp)) {
-            Text("Снять показания", fontSize = 24.sp)
-        }
+        Button(
+            onClick = onStartCamera,
+            modifier = Modifier.fillMaxWidth().height(72.dp)
+        ) { Text("Снять показания", fontSize = 24.sp) }
+
         Spacer(Modifier.height(10.dp))
+
         OutlinedButton(
             onClick = {
-                galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                galleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             },
             modifier = Modifier.fillMaxWidth().height(58.dp)
         ) { Text("Выбрать фото из галереи", fontSize = 20.sp) }
 
         Spacer(Modifier.height(10.dp))
+
         OutlinedButton(
             onClick = {
-                val where = Exporter.export(context, Repo.readings)
+                val path = Exporter.export(context, Repo.readings)
                 Toast.makeText(
                     context,
-                    if (where != null) "Файл сохранён: $where" else "Ошибка экспорта",
+                    if (path != null) "Файл сохранён: $path" else "Ошибка экспорта",
                     Toast.LENGTH_LONG
                 ).show()
             },
@@ -116,7 +123,7 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
         Repo.latestFor(plot)?.let { last ->
             val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
             Text(
-                "Последнее по участку №$plot: " + valueLine(last) + "\n(" + fmt.format(Date(last.timestamp)) + ")",
+                "Последнее по участку №$plot: ${valueLine(last)}\n(${fmt.format(Date(last.timestamp))})",
                 fontSize = 16.sp
             )
         }
@@ -124,13 +131,12 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()
 
-        // ---- История (новые сверху) ----
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            items(Repo.readings.size) { n ->
-                val idx = Repo.readings.size - 1 - n
+        val indices = (Repo.readings.size - 1 downTo 0).toList()
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(indices) { idx ->
                 val r = Repo.readings[idx]
                 ListItem(
-                    headlineContent = { Text("№" + r.plot, fontSize = 20.sp) },
+                    headlineContent = { Text("№${r.plot}", fontSize = 20.sp) },
                     supportingContent = {
                         Text(
                             valueLine(r) + " · " +
@@ -149,10 +155,9 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
     editingIndex?.let { idx -> EditDialog(idx) { editingIndex = null } }
 }
 
-fun valueLine(r: Reading): String =
-    if (r.tariff == 2) "Т1 " + (r.t1?.toString() ?: "—") + " · Т2 " + (r.t2?.toString() ?: "—") +
-        " · Сумма " + (r.total?.toString() ?: "—")
-    else "Показание " + (r.total?.toString() ?: "—")
+private fun valueLine(r: Reading): String =
+    if (r.tariff == 2) "Т1 ${r.t1 ?: "—"} · Т2 ${r.t2 ?: "—"} · Сумма ${r.total ?: "—"}"
+    else "Показание ${r.t1 ?: "—"}"
 
 @Composable
 private fun EditDialog(index: Int, onDismiss: () -> Unit) {
@@ -164,16 +169,18 @@ private fun EditDialog(index: Int, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Участок №" + r.plot, fontSize = 22.sp) },
+        title = { Text("Участок №${r.plot}", fontSize = 22.sp) },
         text = {
             Column {
                 if (r.tariff == 2) {
                     NumField("Т1", t1) { t1 = it }
+                    Spacer(Modifier.height(8.dp))
                     NumField("Т2", t2) { t2 = it }
+                    Spacer(Modifier.height(8.dp))
                 }
                 NumField(if (r.tariff == 2) "Сумма" else "Показание", total) { total = it }
                 if (r.tariff == 2 && t1.toLongOrNull() != null && t2.toLongOrNull() != null) {
-                    val sum = (t1.toLongOrNull() ?: 0) + (t2.toLongOrNull() ?: 0)
+                    val sum = (t1.toLongOrNull() ?: 0L) + (t2.toLongOrNull() ?: 0L)
                     val mismatch = total.toLongOrNull() != null && total.toLongOrNull() != sum
                     Text(
                         if (mismatch) "Не сходится: Т1+Т2 = $sum, а указано $total"
