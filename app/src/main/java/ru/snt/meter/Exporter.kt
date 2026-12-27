@@ -13,8 +13,6 @@ import java.util.Locale
 
 object Exporter {
 
-    // Экспортируем последние показания по каждому участку.
-    // Если нужен полный журнал - уберите distinctBy ниже.
     fun buildCsv(readings: List<Reading>): String {
         val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
         val sb = StringBuilder("\uFEFF") // BOM, чтобы Excel понял кириллицу
@@ -34,28 +32,28 @@ object Exporter {
         return sb.toString()
     }
 
-    fun fileName(): String =
-        "Показания_" + SimpleDateFormat("MM-yyyy", Locale.getDefault()).format(Date()) + ".csv"
-
-    fun export(context: Context, readings: List<Reading>): String? {
-        val name = fileName()
-        val data = buildCsv(readings).toByteArray(Charsets.UTF_8)
+    fun export(context: Context, readings: List<Reading>): Uri? {
+        val month = SimpleDateFormat("MM-yyyy", Locale.getDefault()).format(Date())
+        val fileName = "Показания_$month.csv"
+        val resolver = context.contentResolver
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.MIME_TYPE, "text/csv")
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: return null
-            context.contentResolver.openOutputStream(uri)?.use { out -> out.write(data) }
-            return "Загрузки/$name"
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(buildCsv(readings).toByteArray(Charsets.UTF_8))
+            }
+            return uri
         } else {
             val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             dir.mkdirs()
-            val f = File(dir, name)
-            f.writeBytes(data)
-            return "Загрузки/$name"
+            val file = File(dir, fileName)
+            file.writeText(buildCsv(readings), Charsets.UTF_8)
+            return Uri.fromFile(file)
         }
     }
 }

@@ -52,7 +52,7 @@ fun SntMeterApp() {
                 is Screen.Crop -> CropScreen(
                     source = s.source,
                     onDone = { cropped -> screen = Screen.Result(cropped) },
-                    onCancel = { screen = Screen.Main }
+                    onCancel = { screen = Screen.Camera }
                 )
                 is Screen.Result -> ResultScreen(
                     cropped = s.cropped,

@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -45,10 +46,18 @@ import java.io.File
 import java.util.concurrent.Executor
 
 @Composable
-fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit, onCancel: () -> Unit) {
+fun CameraScreen(
+    onFileCaptured: (File) -> Unit,
+    onGalleryPicked: (Uri) -> Unit,
+    onCancel: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainExecutor: Executor = ContextCompat.getMainExecutor(context)
+
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(onGalleryPicked)
+    }
 
     var granted by remember {
         mutableStateOf(
@@ -61,17 +70,17 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
     }
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(Manifest.permission.CAMERA) }
 
-    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let(onGalleryPicked)
-    }
-
     val imageCapture = remember {
-        ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
     }
-    var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
     var torch by remember { mutableStateOf(false) }
 
-    LaunchedEffect(torch, camera) { camera?.cameraControl?.enableTorch(torch) }
+    LaunchedEffect(torch, camera) {
+        camera?.cameraControl?.enableTorch(torch)
+    }
 
     if (!granted) {
         Column(
@@ -81,9 +90,10 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
             Spacer(Modifier.weight(1f))
             Text("Нужно разрешение на камеру, чтобы снимать показания", fontSize = 20.sp)
             Spacer(Modifier.height(16.dp))
-            Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }, Modifier.height(60.dp)) {
-                Text("Разрешить", fontSize = 22.sp)
-            }
+            Button(
+                onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
+                modifier = Modifier.height(60.dp)
+            ) { Text("Разрешить", fontSize = 22.sp) }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = {
@@ -91,7 +101,7 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
-                Modifier.height(56.dp)
+                modifier = Modifier.height(56.dp)
             ) { Text("Или выбрать из галереи", fontSize = 18.sp) }
             Spacer(Modifier.weight(1f))
         }
@@ -105,14 +115,19 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
                 val future = ProcessCameraProvider.getInstance(ctx)
                 future.addListener({
                     val provider = future.get()
-                    val preview = Preview.Builder().build()
-                    preview.setSurfaceProvider(previewView.surfaceProvider)
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
                     provider.unbindAll()
                     try {
                         camera = provider.bindToLifecycle(
-                            lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            imageCapture
                         )
-                    } catch (_: Exception) { }
+                    } catch (_: Exception) {
+                    }
                 }, mainExecutor)
                 previewView
             },
@@ -133,12 +148,15 @@ fun CameraScreen(onFileCaptured: (File) -> Unit, onGalleryPicked: (Uri) -> Unit,
 
         Button(
             onClick = {
-                val file = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
+                val file = File(context.cacheDir, "capture_${System.currentTimeMillis()}.jpg")
                 imageCapture.takePicture(
                     ImageCapture.OutputFileOptions.Builder(file).build(),
                     mainExecutor,
                     object : ImageCapture.OnImageSavedCallback {
-                        override fun onImageSaved(result: ImageCapture.OutputFileResults) = onFileCaptured(file)
+                        override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                            onFileCaptured(file)
+                        }
+
                         override fun onError(e: ImageCaptureException) {
                             Toast.makeText(context, "Ошибка съёмки: ${e.message}", Toast.LENGTH_SHORT).show()
                         }

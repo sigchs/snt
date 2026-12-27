@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,13 +14,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.snt.meter.Exporter
 import ru.snt.meter.ImageSource
-import ru.snt.meter.Repo
 import ru.snt.meter.Reading
+import ru.snt.meter.Repo
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,33 +60,35 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
         Modifier.fillMaxSize().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("СНТ · Показания счётчиков", fontSize = 26.sp, style = MaterialTheme.typography.headlineSmall)
-
-        Spacer(Modifier.height(20.dp))
-
-        PlotDropdown(plot) { plot = it }
+        Text("СНТ · Показания счётчиков", fontSize = 26.sp)
 
         Spacer(Modifier.height(16.dp))
+
+        PlotPicker(plot) { plot = it }
+
+        Spacer(Modifier.height(12.dp))
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
                 onClick = { Repo.tariffs[plot] = 1; Repo.save(context) },
                 modifier = Modifier.weight(1f).height(58.dp),
-                colors = if (tariff == 1)
-                    ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0B57D0))
-                else ButtonDefaults.outlinedButtonColors()
-            ) { Text("Однотарифный", fontSize = 18.sp) }
+                border = BorderStroke(
+                    2.dp,
+                    if (tariff == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                )
+            ) { Text("Однотарифный", fontSize = 17.sp) }
 
             OutlinedButton(
                 onClick = { Repo.tariffs[plot] = 2; Repo.save(context) },
                 modifier = Modifier.weight(1f).height(58.dp),
-                colors = if (tariff == 2)
-                    ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0B57D0))
-                else ButtonDefaults.outlinedButtonColors()
-            ) { Text("Двухтарифный", fontSize = 18.sp) }
+                border = BorderStroke(
+                    2.dp,
+                    if (tariff == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                )
+            ) { Text("Двухтарифный", fontSize = 17.sp) }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
         Button(
             onClick = onStartCamera,
@@ -108,10 +110,10 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
 
         OutlinedButton(
             onClick = {
-                val path = Exporter.export(context, Repo.readings)
+                val uri = Exporter.export(context, Repo.readings)
                 Toast.makeText(
                     context,
-                    if (path != null) "Файл сохранён: $path" else "Ошибка экспорта",
+                    if (uri != null) "Файл сохранён в «Загрузки»" else "Ошибка экспорта",
                     Toast.LENGTH_LONG
                 ).show()
             },
@@ -123,7 +125,7 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
         Repo.latestFor(plot)?.let { last ->
             val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
             Text(
-                "Последнее по участку №$plot: ${valueLine(last)}\n(${fmt.format(Date(last.timestamp))})",
+                "Последнее по участку №${last.plot}: ${valueLine(last)}\n(${fmt.format(Date(last.timestamp))})",
                 fontSize = 16.sp
             )
         }
@@ -131,15 +133,15 @@ fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Un
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()
 
-        val indices = (Repo.readings.size - 1 downTo 0).toList()
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(indices) { idx ->
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            items(Repo.readings.size) { i ->
+                val idx = Repo.readings.size - 1 - i
                 val r = Repo.readings[idx]
                 ListItem(
                     headlineContent = { Text("№${r.plot}", fontSize = 20.sp) },
                     supportingContent = {
                         Text(
-                            valueLine(r) + " · " +
+                            "${valueLine(r)} · " +
                                 SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(r.timestamp)),
                             fontSize = 15.sp
                         )
@@ -167,23 +169,28 @@ private fun EditDialog(index: Int, onDismiss: () -> Unit) {
     var t2 by remember { mutableStateOf(r.t2?.toString() ?: "") }
     var total by remember { mutableStateOf(r.total?.toString() ?: "") }
 
+    val t1v = t1.toLongOrNull()
+    val t2v = t2.toLongOrNull()
+    val sum = if (t1v != null && t2v != null) t1v + t2v else null
+    val totalV = total.toLongOrNull()
+    val mismatch = r.tariff == 2 && totalV != null && sum != null && totalV != sum
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Участок №${r.plot}", fontSize = 22.sp) },
         text = {
             Column {
                 if (r.tariff == 2) {
-                    NumField("Т1", t1) { t1 = it }
+                    NumField("Т1", t1) { v -> t1 = v }
                     Spacer(Modifier.height(8.dp))
-                    NumField("Т2", t2) { t2 = it }
+                    NumField("Т2", t2) { v -> t2 = v }
                     Spacer(Modifier.height(8.dp))
                 }
-                NumField(if (r.tariff == 2) "Сумма" else "Показание", total) { total = it }
-                if (r.tariff == 2 && t1.toLongOrNull() != null && t2.toLongOrNull() != null) {
-                    val sum = (t1.toLongOrNull() ?: 0L) + (t2.toLongOrNull() ?: 0L)
-                    val mismatch = total.toLongOrNull() != null && total.toLongOrNull() != sum
+                NumField(if (r.tariff == 2) "Сумма" else "Показание", total) { v -> total = v }
+                if (r.tariff == 2 && sum != null) {
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        if (mismatch) "Не сходится: Т1+Т2 = $sum, а указано $total"
+                        if (mismatch) "Не сходится: Т1+Т2 = $sum, а указано ${totalV ?: "—"}"
                         else "Проверка: Т1+Т2 = $sum",
                         color = if (mismatch) Color(0xFFB3261E) else Color(0xFF1B6E3F),
                         fontSize = 15.sp
@@ -193,7 +200,7 @@ private fun EditDialog(index: Int, onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                Repo.update(context, index, t1.toLongOrNull(), t2.toLongOrNull(), total.toLongOrNull())
+                Repo.update(context, index, t1v, t2v, totalV)
                 onDismiss()
             }) { Text("Сохранить") }
         },
@@ -209,7 +216,7 @@ fun NumField(label: String, value: String, onChange: (String) -> Unit) {
         value = value,
         onValueChange = { v -> if (v.all { it.isDigit() }) onChange(v) },
         label = { Text(label, fontSize = 18.sp) },
-        textStyle = LocalTextStyle.current.copy(fontSize = 24.sp),
+        textStyle = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 24.sp),
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )

@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.snt.meter.OcrEngine
+import ru.snt.meter.OcrResult
 import ru.snt.meter.Repo
 
 @Composable
@@ -52,49 +52,71 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var ocr by remember { mutableStateOf<OcrEngine.OcrResult?>(null) }
+    var ocr by remember { mutableStateOf<OcrResult?>(null) }
     LaunchedEffect(cropped) {
-        ocr = OcrEngine.recognize(cropped)
+        ocr = withContext(Dispatchers.IO) { OcrEngine.recognize(cropped) }
     }
 
     var plot by remember { mutableStateOf(Repo.plots.first()) }
+    val twoTariff = (Repo.tariffs[plot] ?: 1) == 2
+
     var t1 by remember { mutableStateOf("") }
     var t2 by remember { mutableStateOf("") }
     var total by remember { mutableStateOf("") }
+    var touchedTotal by remember { mutableStateOf(false) }
 
-    val twoTariff = (Repo.tariffs[plot] ?: 1) == 2
+    LaunchedEffect(plot) {
+        t1 = ""
+        t2 = ""
+        total = ""
+        touchedTotal = false
+    }
 
-    // Автоподстановка суммы, пока поле пустое
-    LaunchedEffect(twoTariff, t1, t2, total) {
-        if (twoTariff && t1.isNotEmpty() && t2.isNotEmpty() && total.isEmpty()) {
-            val s = (t1.toLongOrNull() ?: 0L) + (t2.toLongOrNull() ?: 0L)
-            total = s.toString()
+    val t1v = t1.toLongOrNull()
+    val t2v = t2.toLongOrNull()
+    val sum = if (t1v != null && t2v != null) t1v + t2v else null
+    val totalV = total.toLongOrNull()
+
+    LaunchedEffect(sum, touchedTotal, twoTariff) {
+        if (twoTariff && sum != null && !touchedTotal) {
+            total = sum.toString()
         }
     }
 
-    val sum = (t1.toLongOrNull() ?: 0L) + (t2.toLongOrNull() ?: 0L)
-    val totalValue = total.toLongOrNull()
-    val mismatch = twoTariff && totalValue != null && totalValue != sum
-    val filled = if (twoTariff) t1.isNotEmpty() && t2.isNotEmpty() && total.isNotEmpty()
-                 else total.isNotEmpty()
+    val mismatch = twoTariff && totalV != null && sum != null && totalV != sum
+    val filled = if (twoTariff) (t1v != null && t2v != null && totalV != null) else (totalV != null)
 
-    val fillNext: (String) -> Unit = { v ->
-        when {
-            twoTariff && t1.isEmpty() -> t1 = v
-            twoTariff && t2.isEmpty() -> t2 = v
-            else -> total = v
+    fun applyCandidate(c: String) {
+        if (!twoTariff) {
+            total = c
+            touchedTotal = true
+        } else {
+            when {
+                t1.isEmpty() -> t1 = c
+                t2.isEmpty() -> t2 = c
+                else -> {
+                    total = c
+                    touchedTotal = true
+                }
+            }
         }
+    }
+
+    if (ocr == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
     }
 
     Column(Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState())) {
-        Text("Проверьте показания", fontSize = 26.sp, style = MaterialTheme.typography.headlineSmall)
+        Text("Проверьте показания", fontSize = 26.sp)
         Spacer(Modifier.height(10.dp))
 
-        PlotDropdown(plot) { plot = it }
+        PlotPicker(plot) { plot = it }
 
         Spacer(Modifier.height(10.dp))
 
-        // Фото + рамки того, что реально распознано
         Box(Modifier.fillMaxWidth().aspectRatio(cropped.width.toFloat() / cropped.height)) {
             Image(
                 bitmap = cropped.asImageBitmap(),
@@ -106,7 +128,7 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
                 Canvas(Modifier.fillMaxSize()) {
                     val sx = size.width / cropped.width
                     val sy = size.height / cropped.height
-                    res.boxes.forEach { b ->
+                    for (b in res.boxes) {
                         drawRect(
                             Color(0xFF1B6E3F),
                             topLeft = Offset(b.rect.left * sx, b.rect.top * sy),
@@ -117,19 +139,19 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
                 }
             }
         }
-        Text("Зелёные рамки - что распознала камера", fontSize = 13.sp, color = Color.Gray)
+        Text("Зелёные рамки — что распознала камера", fontSize = 13.sp, color = Color.Gray)
 
         Spacer(Modifier.height(10.dp))
 
-        ocr?.candidates?.takeIf { it.isNotEmpty() }?.let { candidates ->
+        if (ocr.candidates.isNotEmpty()) {
             Text("Распознанные значения (нажмите, чтобы подставить):", fontSize = 16.sp)
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 120.dp),
                 modifier = Modifier.heightIn(max = 150.dp)
             ) {
-                items(candidates) { c ->
+                items(ocr.candidates) { c ->
                     OutlinedButton(
-                        onClick = { fillNext(c) },
+                        onClick = { applyCandidate(c) },
                         modifier = Modifier.padding(4.dp).height(48.dp)
                     ) { Text(c, fontSize = 18.sp) }
                 }
@@ -139,40 +161,43 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
         Spacer(Modifier.height(10.dp))
 
         if (twoTariff) {
-            NumField("Т1", t1) { t1 = it }
+            NumField("Т1", t1) { v -> t1 = v }
             Spacer(Modifier.height(8.dp))
-            NumField("Т2", t2) { t2 = it }
+            NumField("Т2", t2) { v -> t2 = v }
             Spacer(Modifier.height(8.dp))
-            NumField("Сумма (Т1+Т2)", total) { total = it }
+            NumField("Сумма (Т1+Т2)", total) { v -> total = v; touchedTotal = true }
         } else {
-            NumField("Показание", total) { total = it }
+            NumField("Показание", total) { v -> total = v; touchedTotal = true }
         }
 
         if (mismatch) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "Проверьте: Т1+Т2 = $sum, а в поле «Сумма» - $total",
-                color = Color(0xFFB3261E), fontSize = 17.sp
+                "Проверьте: Т1+Т2 = $sum, а в поле «Сумма» — ${totalV ?: "—"}",
+                color = Color(0xFFB3261E),
+                fontSize = 17.sp
             )
-        } else if (twoTariff && filled) {
+        } else if (twoTariff && sum != null) {
             Text("Сумма сходится: $sum", color = Color(0xFF1B6E3F), fontSize = 17.sp)
         }
 
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(64.dp)) {
-                Text("Назад", fontSize = 20.sp)
-            }
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier.weight(1f).height(64.dp)
+            ) { Text("Назад", fontSize = 20.sp) }
+
             Button(
                 onClick = {
                     scope.launch {
-                        val isTwo = (Repo.tariffs[plot] ?: 1) == 2
                         Repo.addReading(
-                            context, plot,
-                            if (isTwo) 2 else 1,
-                            if (isTwo) t1.toLongOrNull() else total.toLongOrNull(),
-                            if (isTwo) t2.toLongOrNull() else null,
-                            total.toLongOrNull(),
+                            context,
+                            plot,
+                            if (twoTariff) 2 else 1,
+                            if (twoTariff) t1v else totalV,
+                            if (twoTariff) t2v else null,
+                            totalV,
                             edited = true
                         )
                         onSaved()
@@ -182,15 +207,6 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
                 modifier = Modifier.weight(2f).height(64.dp)
             ) { Text("Сохранить", fontSize = 22.sp) }
         }
-
-        if (ocr == null) {
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) { CircularProgressIndicator(Modifier.height(32.dp)) }
-        }
-
         Spacer(Modifier.height(24.dp))
     }
 }

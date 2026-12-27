@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 data class Reading(
     val plot: String,
-    val tariff: Int,          // 1 - однотарифный, 2 - двухтарифный
+    val tariff: Int,          // 1 — однотарифный, 2 — двухтарифный
     val t1: Long?,            // Т1 или показание однотарифного
     val t2: Long?,            // Т2 (null у однотарифного)
     val total: Long?,         // сумма
@@ -95,12 +95,14 @@ object Repo {
     }
 
     fun update(context: Context, index: Int, t1: Long?, t2: Long?, total: Long?) {
+        if (index < 0 || index >= readings.size) return
         val r = readings[index]
         readings[index] = r.copy(t1 = t1, t2 = t2, total = total, manualEdit = true)
         save(context)
     }
 
     fun delete(context: Context, index: Int) {
+        if (index < 0 || index >= readings.size) return
         readings.removeAt(index)
         save(context)
     }
