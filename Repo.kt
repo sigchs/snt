@@ -1,109 +1,141 @@
 package ru.snt.meter
 
 import android.content.Context
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class Reading(
-    val plot: String,
-    val tariff: Int,          // 1 — однотарифный, 2 — двухтарифный
-    val t1: Long?,            // Т1 или показание однотарифного
-    val t2: Long?,            // Т2 (null у однотарифного)
-    val total: Long?,         // сумма
-    val timestamp: Long,
-    val manualEdit: Boolean
+    val id: Long,
+    val month: String,       // yyyy-MM
+    val plot: Int,
+    val tariff: Int,
+    val t1: String?,
+    val t2: String?,
+    val sum: String?,
+    val createdAt: Long,
+    val photos: List<String> // имена файлов в filesDir/months/<month>/
 )
 
 object Repo {
-    // Список участков: 0..220, при этом 174 идёт двумя записями.
-    val plots: List<String> by lazy {
-        buildList {
-            for (i in 0..220) {
-                if (i == 174) { add("174-1"); add("174.2") } else add(i.toString())
-            }
-        }
-    }
-
-    val readings = mutableStateListOf<Reading>()
-    val tariffs = mutableStateMapOf<String, Int>()
-
     private const val PREFS = "snt_meter"
     private const val KEY_READINGS = "readings"
-    private const val KEY_TARIFFS = "tariffs"
 
-    fun load(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        readings.clear()
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // ---------- тарифность ----------
+    fun setTariff(c: Context, plot: Int, tariff: Int) {
+        prefs(c).edit().putInt("tariff_$plot", tariff).apply()
+    }
+
+    fun tariffOf(c: Context, plot: Int): Int? {
+        val v = prefs(c).getInt("tariff_$plot", 0)
+        return if (v == 0) null else v
+    }
+
+    // ---------- показания ----------
+    private fun readAll(c: Context): MutableList<Reading> {
+        val raw = prefs(c).getString(KEY_READINGS, "[]") ?: "[]"
+        val out = mutableListOf<Reading>()
         runCatching {
-            val arr = JSONArray(p.getString(KEY_READINGS, "[]"))
+            val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                readings.add(
+                val photos = mutableListOf<String>()
+                val pa = o.optJSONArray("photos")
+                if (pa != null) for (j in 0 until pa.length()) photos.add(pa.getString(j))
+                out.add(
                     Reading(
-                        plot = o.getString("plot"),
+                        id = o.getLong("id"),
+                        month = o.getString("month"),
+                        plot = o.getInt("plot"),
                         tariff = o.getInt("tariff"),
-                        t1 = o.optLong("t1", -1).takeIf { it >= 0 },
-                        t2 = o.optLong("t2", -1).takeIf { it >= 0 },
-                        total = o.optLong("total", -1).takeIf { it >= 0 },
-                        timestamp = o.getLong("ts"),
-                        manualEdit = o.optBoolean("edited", false)
+                        t1 = if (o.isNull("t1")) null else o.getString("t1"),
+                        t2 = if (o.isNull("t2")) null else o.getString("t2"),
+                        sum = if (o.isNull("sum")) null else o.getString("sum"),
+                        createdAt = o.getLong("createdAt"),
+                        photos = photos
                     )
                 )
             }
         }
-        tariffs.clear()
-        runCatching {
-            val o = JSONObject(p.getString(KEY_TARIFFS, "{}"))
-            o.keys().forEach { k -> tariffs[k] = o.getInt(k) }
-        }
+        return out
     }
 
-    fun save(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun writeAll(c: Context, list: List<Reading>) {
         val arr = JSONArray()
-        readings.forEach { r ->
-            arr.put(
-                JSONObject()
-                    .put("plot", r.plot).put("tariff", r.tariff)
-                    .put("t1", r.t1 ?: -1).put("t2", r.t2 ?: -1)
-                    .put("total", r.total ?: -1).put("ts", r.timestamp)
-                    .put("edited", r.manualEdit)
-            )
+        list.forEach { r ->
+            val o = JSONObject()
+            o.put("id", r.id)
+            o.put("month", r.month)
+            o.put("plot", r.plot)
+            o.put("tariff", r.tariff)
+            o.put("t1", r.t1 ?: JSONObject.NULL)
+            o.put("t2", r.t2 ?: JSONObject.NULL)
+            o.put("sum", r.sum ?: JSONObject.NULL)
+            o.put("createdAt", r.createdAt)
+            val pa = JSONArray()
+            r.photos.forEach { pa.put(it) }
+            o.put("photos", pa)
+            arr.put(o)
         }
-        val o = JSONObject()
-        tariffs.forEach { (k, v) -> o.put(k, v) }
-        p.edit().putString(KEY_READINGS, arr.toString()).putString(KEY_TARIFFS, o.toString()).apply()
+        prefs(c).edit().putString(KEY_READINGS, arr.toString()).apply()
     }
 
-    fun latestFor(plot: String): Reading? =
-        readings.filter { it.plot == plot }.maxByOrNull { it.timestamp }
+    /** Показания месяца, отсортированные по номеру участка по возрастанию. */
+    fun readingsForMonth(c: Context, month: String): List<Reading> =
+        readAll(c).filter { it.month == month }.sortedBy { it.plot }
 
-    fun addReading(
-        context: Context,
-        plot: String,
-        tariff: Int,
-        t1: Long?,
-        t2: Long?,
-        total: Long?,
-        edited: Boolean
-    ) {
-        readings.add(Reading(plot, tariff, t1, t2, total, System.currentTimeMillis(), edited))
-        tariffs[plot] = tariff
-        save(context)
+    fun storedMonths(c: Context): List<String> = readAll(c).map { it.month }.distinct().sorted()
+
+    fun add(c: Context, plot: Int, tariff: Int, t1: String?, t2: String?, sum: String?, photos: List<File>): Reading {
+        val month = Months.current()
+        val id = System.currentTimeMillis()
+        val dir = File(File(c.filesDir, "months"), month).apply { mkdirs() }
+        val saved = mutableListOf<String>()
+        photos.forEachIndexed { i, f ->
+            val name = "${id}_$i.jpg"
+            runCatching { f.copyTo(File(dir, name), overwrite = true) }
+            saved.add(name)
+        }
+        val r = Reading(id, month, plot, tariff, t1, t2, sum, id, saved)
+        val all = readAll(c)
+        // у участка одна запись на месяц: перезаписываем существующую
+        all.removeAll { it.month == month && it.plot == plot }
+        all.add(r)
+        writeAll(c, all)
+        return r
     }
 
-    fun update(context: Context, index: Int, t1: Long?, t2: Long?, total: Long?) {
-        if (index < 0 || index >= readings.size) return
-        val r = readings[index]
-        readings[index] = r.copy(t1 = t1, t2 = t2, total = total, manualEdit = true)
-        save(context)
+    fun update(c: Context, r: Reading) {
+        val all = readAll(c)
+        val idx = all.indexOfFirst { it.id == r.id }
+        if (idx >= 0) {
+            all[idx] = r
+            writeAll(c, all)
+        }
     }
 
-    fun delete(context: Context, index: Int) {
-        if (index < 0 || index >= readings.size) return
-        readings.removeAt(index)
-        save(context)
+    fun delete(c: Context, r: Reading) {
+        val all = readAll(c)
+        all.removeAll { it.id == r.id }
+        writeAll(c, all)
+        r.photos.forEach { name ->
+            File(File(File(c.filesDir, "months"), r.month), name).delete()
+        }
+    }
+
+    /** Удаляет всё старше текущего минус 2 месяцев (текущий + два предыдущих остаются). */
+    fun cleanup(c: Context) {
+        val oldest = Months.minus(2)
+        val all = readAll(c)
+        val stale = all.filter { it.month < oldest }
+        if (stale.isEmpty()) return
+        stale.forEach { r ->
+            r.photos.forEach { name ->
+                File(File(File(c.filesDir, "months"), r.month), name).delete()
+            }
+        }
+        writeAll(c, all - stale.toSet())
     }
 }
