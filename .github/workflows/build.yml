@@ -1,0 +1,13 @@
+
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Сборка APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Сохранение APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SNTMeter-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
