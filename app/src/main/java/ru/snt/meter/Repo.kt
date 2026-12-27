@@ -2,108 +2,132 @@ package ru.snt.meter
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 
 data class Reading(
-    val plot: String,
-    val tariff: Int,          // 1 — однотарифный, 2 — двухтарифный
-    val t1: Long?,            // Т1 или показание однотарифного
-    val t2: Long?,            // Т2 (null у однотарифного)
-    val total: Long?,         // сумма
-    val timestamp: Long,
-    val manualEdit: Boolean
+    val id: Long,
+    val plot: Int,
+    val time: Long,
+    val tariff: Int,
+    val t1: String,
+    val t2: String,
+    val sum: String,
+    val photos: List<String>
 )
 
+/** Номер месяца: год*12 + месяц — удобно сравнивать месяцы между собой. */
+fun monthKey(time: Long): Long {
+    val c = Calendar.getInstance()
+    c.timeInMillis = time
+    return c.get(Calendar.YEAR) * 12L + c.get(Calendar.MONTH)
+}
+
 object Repo {
-    // Список участков: 0..220, при этом 174 идёт двумя записями.
-    val plots: List<String> by lazy {
-        buildList {
-            for (i in 0..220) {
-                if (i == 174) { add("174-1"); add("174.2") } else add(i.toString())
-            }
-        }
-    }
+    const val PLOT_COUNT = 221 // участки 0..220
 
-    val readings = mutableStateListOf<Reading>()
-    val tariffs = mutableStateMapOf<String, Int>()
+    /** Храним данные за текущий месяц и два предыдущих. */
+    const val MONTHS_TO_KEEP = 3
 
-    private const val PREFS = "snt_meter"
-    private const val KEY_READINGS = "readings"
-    private const val KEY_TARIFFS = "tariffs"
+    private val _readings = mutableStateListOf<Reading>()
+    val readings: List<Reading>
+        get() = _readings.toList()
+
+    private val tariffPrefs = mutableMapOf<Int, Int>()
 
     fun load(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        readings.clear()
-        runCatching {
-            val arr = JSONArray(p.getString(KEY_READINGS, "[]"))
+        val prefs = context.getSharedPreferences("snt_meter", Context.MODE_PRIVATE)
+        if (_readings.isEmpty()) {
+            val arr = JSONArray(prefs.getString("readings", "[]") ?: "[]")
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                readings.add(
+                val pa = o.optJSONArray("photos")
+                val photos = if (pa != null) (0 until pa.length()).map { pa.getString(it) } else emptyList()
+                _readings.add(
                     Reading(
-                        plot = o.getString("plot"),
+                        id = o.getLong("id"),
+                        plot = o.getInt("plot"),
+                        time = o.getLong("time"),
                         tariff = o.getInt("tariff"),
-                        t1 = o.optLong("t1", -1).takeIf { it >= 0 },
-                        t2 = o.optLong("t2", -1).takeIf { it >= 0 },
-                        total = o.optLong("total", -1).takeIf { it >= 0 },
-                        timestamp = o.getLong("ts"),
-                        manualEdit = o.optBoolean("edited", false)
+                        t1 = o.optString("t1", ""),
+                        t2 = o.optString("t2", ""),
+                        sum = o.optString("sum", ""),
+                        photos = photos
                     )
                 )
             }
+            _readings.sortByDescending { it.time }
         }
-        tariffs.clear()
-        runCatching {
-            val o = JSONObject(p.getString(KEY_TARIFFS, "{}"))
-            o.keys().forEach { k -> tariffs[k] = o.getInt(k) }
+        if (tariffPrefs.isEmpty()) {
+            try {
+                val tObj = JSONObject(prefs.getString("tariffs", "{}") ?: "{}")
+                for (key in tObj.keys()) tariffPrefs[key.toInt()] = tObj.getInt(key)
+            } catch (e: Exception) {
+                // ignore
+            }
         }
     }
 
-    fun save(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /** Удаляет записи старше трёх месяцев (текущий + два предыдущих остаются). */
+    fun cleanup(context: Context) {
+        val now = Calendar.getInstance()
+        val currentKey = now.get(Calendar.YEAR) * 12L + now.get(Calendar.MONTH)
+        val removed = _readings.removeAll { monthKey(it.time) < currentKey - 2 }
+        if (removed) save(context)
+    }
+
+    fun tariffFor(plot: Int): Int = tariffPrefs[plot] ?: 1
+
+    fun setTariff(plot: Int, tariff: Int) {
+        tariffPrefs[plot] = tariff
+    }
+
+    fun saveTariffs(context: Context) {
+        val obj = JSONObject()
+        tariffPrefs.forEach { (k, v) -> obj.put(k.toString(), v) }
+        context.getSharedPreferences("snt_meter", Context.MODE_PRIVATE)
+            .edit().putString("tariffs", obj.toString()).apply()
+    }
+
+    fun add(context: Context, reading: Reading) {
+        _readings.add(0, reading)
+        save(context)
+    }
+
+    /** Правка существующей записи. */
+    fun update(context: Context, reading: Reading) {
+        val idx = _readings.indexOfFirst { it.id == reading.id }
+        if (idx >= 0) {
+            _readings[idx] = reading
+            save(context)
+        }
+    }
+
+    fun delete(context: Context, id: Long) {
+        _readings.removeAll { it.id == id }
+        save(context)
+    }
+
+    private fun save(context: Context) {
         val arr = JSONArray()
-        readings.forEach { r ->
-            arr.put(
-                JSONObject()
-                    .put("plot", r.plot).put("tariff", r.tariff)
-                    .put("t1", r.t1 ?: -1).put("t2", r.t2 ?: -1)
-                    .put("total", r.total ?: -1).put("ts", r.timestamp)
-                    .put("edited", r.manualEdit)
-            )
+        for (r in _readings) {
+            val o = JSONObject()
+            o.put("id", r.id)
+            o.put("plot", r.plot)
+            o.put("time", r.time)
+            o.put("tariff", r.tariff)
+            o.put("t1", r.t1)
+            o.put("t2", r.t2)
+            o.put("sum", r.sum)
+            val pa = JSONArray()
+            r.photos.forEach { pa.put(it) }
+            o.put("photos", pa)
+            arr.put(o)
         }
-        val o = JSONObject()
-        tariffs.forEach { (k, v) -> o.put(k, v) }
-        p.edit().putString(KEY_READINGS, arr.toString()).putString(KEY_TARIFFS, o.toString()).apply()
+        context.getSharedPreferences("snt_meter", Context.MODE_PRIVATE)
+            .edit().putString("readings", arr.toString()).apply()
     }
 
-    fun latestFor(plot: String): Reading? =
-        readings.filter { it.plot == plot }.maxByOrNull { it.timestamp }
-
-    fun addReading(
-        context: Context,
-        plot: String,
-        tariff: Int,
-        t1: Long?,
-        t2: Long?,
-        total: Long?,
-        edited: Boolean
-    ) {
-        readings.add(Reading(plot, tariff, t1, t2, total, System.currentTimeMillis(), edited))
-        tariffs[plot] = tariff
-        save(context)
-    }
-
-    fun update(context: Context, index: Int, t1: Long?, t2: Long?, total: Long?) {
-        if (index < 0 || index >= readings.size) return
-        val r = readings[index]
-        readings[index] = r.copy(t1 = t1, t2 = t2, total = total, manualEdit = true)
-        save(context)
-    }
-
-    fun delete(context: Context, index: Int) {
-        if (index < 0 || index >= readings.size) return
-        readings.removeAt(index)
-        save(context)
-    }
+    fun nextId(): Long = (_readings.maxOfOrNull { it.id } ?: 0L) + 1
 }

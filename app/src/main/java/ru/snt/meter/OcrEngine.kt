@@ -1,61 +1,53 @@
 package ru.snt.meter
 
 import android.graphics.Bitmap
-import android.graphics.RectF
-import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.tasks.await
 
-data class RecognizedBox(val rect: RectF, val text: String)
-data class OcrResult(val boxes: List<RecognizedBox>, val candidates: List<String>)
+data class OcrCandidate(val raw: String, val digits: String)
+
+class OcrResult(val fullText: String, val candidates: List<OcrCandidate>)
 
 object OcrEngine {
     private val client by lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
-    suspend fun recognize(bitmap: Bitmap): OcrResult = withContext(Dispatchers.IO) {
-        val input = InputImage.fromBitmap(bitmap, 0)
-        val vision = Tasks.await(client.process(input))
-
-        val boxes = vision.textBlocks.mapNotNull { b ->
-            val r = b.boundingBox ?: return@mapNotNull null
-            RecognizedBox(RectF(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat()), b.text)
-        }
-
-        val seen = LinkedHashSet<String>()
-        for (b in boxes) {
-            for (part in b.text.split(Regex("[^0-9]"))) {
-                if (part.length >= 3) seen.add(part)
+    suspend fun recognize(bitmap: Bitmap): OcrResult {
+        val text = client.process(InputImage.fromBitmap(bitmap, 0)).await()
+        val list = mutableListOf<OcrCandidate>()
+        for (block in text.textBlocks) {
+            for (line in block.lines) {
+                val d = normalize(line.text)
+                if (d.isNotEmpty()) list.add(OcrCandidate(line.text, d))
             }
         }
-        // «Спасаем» цифры, если модель перепутала похожие символы
-        for (b in boxes) {
-            for (part in clean(b.text).split(Regex("[^0-9]"))) {
-                if (part.length >= 3) seen.add(part)
-            }
+        if (list.isEmpty()) {
+            val d = normalize(text.text)
+            if (d.isNotEmpty()) list.add(OcrCandidate(text.text, d))
         }
-
-        OcrResult(boxes, seen.toList())
+        return OcrResult(text.text, list.distinctBy { it.digits })
     }
 
-    private val subst = mapOf(
-        'О' to '0', 'о' to '0', 'O' to '0', 'o' to '0', 'D' to '0', 'Q' to '0', 'U' to '0',
-        'l' to '1', 'I' to '1', '|' to '1', 'i' to '1', '!' to '1', '[' to '1', ']' to '1',
-        'Z' to '2', 'z' to '2',
-        'З' to '3', 'з' to '3', 'Э' to '3',
-        'А' to '4', 'A' to '4', 'Ч' to '4', 'ч' to '4',
-        'S' to '5', 's' to '5',
-        'б' to '6', 'G' to '6', 'b' to '6',
-        'Т' to '7', 'T' to '7',
-        'B' to '8', 'В' to '8',
-        'g' to '9', 'q' to '9'
-    )
-
-    private fun clean(s: String): String = buildString {
-        for (c in s) append(subst[c] ?: c)
+    fun normalize(raw: String): String {
+        val map = mapOf(
+            'О' to '0', 'о' to '0', 'O' to '0', 'o' to '0',
+            'З' to '3', 'з' to '3', 'Б' to '6', 'б' to '6',
+            'Т' to '7', 'l' to '1', 'I' to '1'
+        )
+        val sb = StringBuilder()
+        for (c in raw) {
+            when {
+                c.isDigit() -> sb.append(c)
+                c == '.' || c == ',' || c == '-' -> sb.append('.')
+                else -> {
+                    val r = map[c]
+                    if (r != null) sb.append(r)
+                }
+            }
+        }
+        return sb.toString().trim('.', ' ')
     }
 }

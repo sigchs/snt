@@ -1,11 +1,6 @@
 package ru.snt.meter.ui
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,12 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,195 +29,270 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.snt.meter.Exporter
-import ru.snt.meter.ImageSource
-import ru.snt.meter.Reading
 import ru.snt.meter.Repo
+import ru.snt.meter.Reading
+import ru.snt.meter.Screen
+import ru.snt.meter.Session
+import ru.snt.meter.monthKey
+import ru.snt.meter.nav
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun MainScreen(onStartCamera: () -> Unit, onPickFromGallery: (ImageSource) -> Unit) {
+fun MainScreen() {
     val context = LocalContext.current
-    var plot by remember { mutableStateOf(Repo.plots.first()) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    var showPlotPicker by remember { mutableStateOf(false) }
+    var showTariff by remember { mutableStateOf(false) }
+    var showExport by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Reading?>(null) }
+    var monthOffset by remember { mutableStateOf(0) } // 0 — текущий месяц, -1 и -2 — предыдущие
 
-    val tariff = Repo.tariffs[plot] ?: 1
+    val sdf = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
 
-    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { onPickFromGallery(ImageSource.FromUri(it)) }
+    val monthTitle = remember(monthOffset) {
+        val c = Calendar.getInstance()
+        c.add(Calendar.MONTH, monthOffset)
+        SimpleDateFormat("MMMM yyyy", Locale("ru")).format(c.time)
+            .replaceFirstChar { it.uppercase() }
+    }
+
+    // Считаем без remember: чтение Repo.readings подписывает экран на изменения списка
+    val monthReadings = run {
+        val c = Calendar.getInstance()
+        c.add(Calendar.MONTH, monthOffset)
+        val key = c.get(Calendar.YEAR) * 12L + c.get(Calendar.MONTH)
+        Repo.readings.filter { monthKey(it.time) == key }
+    }
+
+    fun doExport(list: List<Reading>) {
+        scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                val bytes = Exporter.buildXlsx(list)
+                Exporter.save(context, bytes)
+            }
+            Session.exportMessage = "Экспорт: $path"
+        }
     }
 
     Column(
-        Modifier.fillMaxSize().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
     ) {
-        Text("СНТ · Показания счётчиков", fontSize = 26.sp)
-
-        Spacer(Modifier.height(16.dp))
-
-        PlotPicker(plot) { plot = it }
-
-        Spacer(Modifier.height(12.dp))
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(
-                onClick = { Repo.tariffs[plot] = 1; Repo.save(context) },
-                modifier = Modifier.weight(1f).height(58.dp),
-                border = BorderStroke(
-                    2.dp,
-                    if (tariff == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                )
-            ) { Text("Однотарифный", fontSize = 17.sp) }
-
-            OutlinedButton(
-                onClick = { Repo.tariffs[plot] = 2; Repo.save(context) },
-                modifier = Modifier.weight(1f).height(58.dp),
-                border = BorderStroke(
-                    2.dp,
-                    if (tariff == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                )
-            ) { Text("Двухтарифный", fontSize = 17.sp) }
+        // Шапка: название приложения + месяц (заголовок экрана) + переключение месяцев
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (monthOffset > -2) monthOffset-- }) {
+                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий месяц")
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("СНТ Счётчик", style = MaterialTheme.typography.titleSmall)
+                Text(monthTitle, style = MaterialTheme.typography.headlineSmall)
+            }
+            IconButton(onClick = { if (monthOffset < 0) monthOffset++ }) {
+                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Следующий месяц")
+            }
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        Button(
-            onClick = onStartCamera,
-            modifier = Modifier.fillMaxWidth().height(72.dp)
-        ) { Text("Снять показания", fontSize = 24.sp) }
-
-        Spacer(Modifier.height(10.dp))
-
-        OutlinedButton(
-            onClick = {
-                galleryLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            modifier = Modifier.fillMaxWidth().height(58.dp)
-        ) { Text("Выбрать фото из галереи", fontSize = 20.sp) }
-
-        Spacer(Modifier.height(10.dp))
-
-        OutlinedButton(
-            onClick = {
-                val uri = Exporter.export(context, Repo.readings)
-                Toast.makeText(
-                    context,
-                    if (uri != null) "Файл сохранён в «Загрузки»" else "Ошибка экспорта",
-                    Toast.LENGTH_LONG
-                ).show()
-            },
-            modifier = Modifier.fillMaxWidth().height(58.dp)
-        ) { Text("Экспорт в таблицу", fontSize = 20.sp) }
-
-        Spacer(Modifier.height(12.dp))
-
-        Repo.latestFor(plot)?.let { last ->
-            val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+        if (monthOffset < 0) {
             Text(
-                "Последнее по участку №${last.plot}: ${valueLine(last)}\n(${fmt.format(Date(last.timestamp))})",
-                fontSize = 16.sp
+                "Коррекция ранее снятых показаний",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
             )
         }
-
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider()
 
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            items(Repo.readings.size) { i ->
-                val idx = Repo.readings.size - 1 - i
-                val r = Repo.readings[idx]
-                ListItem(
-                    headlineContent = { Text("№${r.plot}", fontSize = 20.sp) },
-                    supportingContent = {
+        Button(
+            onClick = { showPlotPicker = true },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Снять показания") }
+
+        Spacer(Modifier.height(8.dp))
+
+        OutlinedButton(
+            onClick = { showExport = true },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Экспорт в Excel") }
+
+        Spacer(Modifier.height(16.dp))
+        Text("Показания за месяц", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+
+        if (monthReadings.isEmpty()) {
+            Text("Записей нет", style = MaterialTheme.typography.bodySmall)
+        }
+
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(monthReadings) { r ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clickable { editing = r }
+                ) {
+                    Column(modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 12.dp)) {
                         Text(
-                            "${valueLine(r)} · " +
-                                SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(r.timestamp)),
-                            fontSize = 15.sp
+                            "Участок № ${r.plot}",
+                            style = MaterialTheme.typography.titleSmall
                         )
-                    },
-                    trailingContent = {
-                        TextButton(onClick = { editingIndex = idx }) { Text("Правка") }
+                        val details = if (r.tariff == 2) {
+                            "Т1: ${r.t1} · Т2: ${r.t2} · Сумма: ${r.sum}"
+                        } else {
+                            "Показание: ${r.sum.ifEmpty { r.t1 }}"
+                        }
+                        Text(details, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${sdf.format(Date(r.time))}" + if (r.photos.isNotEmpty()) " · фото: ${r.photos.size}" else "",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
-                )
+                }
             }
         }
     }
 
-    editingIndex?.let { idx -> EditDialog(idx) { editingIndex = null } }
+    if (showPlotPicker) {
+        PlotPickerDialog(
+            onDismiss = { showPlotPicker = false },
+            onPick = { n ->
+                showPlotPicker = false
+                Session.lastPlot = n
+                showTariff = true
+            }
+        )
+    }
+
+    if (showTariff) {
+        val plot = Session.lastPlot
+        TariffDialog(
+            initial = Repo.tariffFor(plot),
+            onDismiss = { showTariff = false },
+            onPick = { tariff ->
+                showTariff = false
+                Repo.setTariff(plot, tariff)
+                Repo.saveTariffs(context)
+                Session.start(plot, tariff)
+                nav.add(Screen.Capture)
+            }
+        )
+    }
+
+    if (showExport) {
+        AlertDialog(
+            onDismissRequest = { showExport = false },
+            title = { Text("Экспорт в Excel") },
+            text = { Text("Выгрузить показания за выбранный месяц или все хранимые?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExport = false
+                    doExport(monthReadings)
+                }) { Text(monthTitle) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showExport = false
+                    doExport(Repo.readings)
+                }) { Text("Все хранимые") }
+            }
+        )
+    }
+
+    editing?.let { r ->
+        EditReadingDialog(
+            reading = r,
+            onDismiss = { editing = null },
+            onSave = { updated ->
+                Repo.update(context, updated)
+                editing = null
+                Session.savedMessage = "Запись обновлена"
+            },
+            onDelete = {
+                Repo.delete(context, r.id)
+                editing = null
+                Session.savedMessage = "Запись удалена"
+            }
+        )
+    }
 }
 
-private fun valueLine(r: Reading): String =
-    if (r.tariff == 2) "Т1 ${r.t1 ?: "—"} · Т2 ${r.t2 ?: "—"} · Сумма ${r.total ?: "—"}"
-    else "Показание ${r.t1 ?: "—"}"
-
 @Composable
-private fun EditDialog(index: Int, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val r = Repo.readings[index]
-    var t1 by remember { mutableStateOf(r.t1?.toString() ?: "") }
-    var t2 by remember { mutableStateOf(r.t2?.toString() ?: "") }
-    var total by remember { mutableStateOf(r.total?.toString() ?: "") }
-
-    val t1v = t1.toLongOrNull()
-    val t2v = t2.toLongOrNull()
-    val sum = if (t1v != null && t2v != null) t1v + t2v else null
-    val totalV = total.toLongOrNull()
-    val mismatch = r.tariff == 2 && totalV != null && sum != null && totalV != sum
+private fun EditReadingDialog(
+    reading: Reading,
+    onDismiss: () -> Unit,
+    onSave: (Reading) -> Unit,
+    onDelete: () -> Unit
+) {
+    var t1 by remember { mutableStateOf(reading.t1) }
+    var t2 by remember { mutableStateOf(reading.t2) }
+    var sum by remember { mutableStateOf(reading.sum) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Участок №${r.plot}", fontSize = 22.sp) },
+        title = { Text("Участок № ${reading.plot}") },
         text = {
-            Column {
-                if (r.tariff == 2) {
-                    NumField("Т1", t1) { v -> t1 = v }
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (reading.tariff == 2) {
+                    OutlinedTextField(
+                        value = t1,
+                        onValueChange = { t1 = it },
+                        label = { Text("Т1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(8.dp))
-                    NumField("Т2", t2) { v -> t2 = v }
+                    OutlinedTextField(
+                        value = t2,
+                        onValueChange = { t2 = it },
+                        label = { Text("Т2") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(8.dp))
-                }
-                NumField(if (r.tariff == 2) "Сумма" else "Показание", total) { v -> total = v }
-                if (r.tariff == 2 && sum != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (mismatch) "Не сходится: Т1+Т2 = $sum, а указано ${totalV ?: "—"}"
-                        else "Проверка: Т1+Т2 = $sum",
-                        color = if (mismatch) Color(0xFFB3261E) else Color(0xFF1B6E3F),
-                        fontSize = 15.sp
+                    OutlinedTextField(
+                        value = sum,
+                        onValueChange = { sum = it },
+                        label = { Text("Сумма") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = sum.ifEmpty { t1 },
+                        onValueChange = {
+                            sum = it
+                            t1 = it
+                        },
+                        label = { Text("Показание") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                Repo.update(context, index, t1v, t2v, totalV)
-                onDismiss()
+                onSave(reading.copy(t1 = t1, t2 = t2, sum = sum))
             }) { Text("Сохранить") }
         },
         dismissButton = {
-            TextButton(onClick = { Repo.delete(context, index); onDismiss() }) { Text("Удалить") }
+            androidx.compose.foundation.layout.Row {
+                TextButton(onClick = onDelete) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
         }
-    )
-}
-
-@Composable
-fun NumField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { v -> if (v.all { it.isDigit() }) onChange(v) },
-        label = { Text(label, fontSize = 18.sp) },
-        textStyle = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 24.sp),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
     )
 }
