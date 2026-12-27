@@ -10,10 +10,12 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +32,33 @@ sealed class Screen {
     object Saved : Screen()
 }
 
+// Приглушённая тёмная палитра: без белого и без ярких цветов
+private val AppColors = androidx.compose.material3.darkColorScheme(
+    primary = Color(0xFFB3A5DE),
+    onPrimary = Color(0xFF221E2E),
+    primaryContainer = Color(0xFF3B3455),
+    onPrimaryContainer = Color(0xFFEAE5F6),
+    secondary = Color(0xFF9BA3B8),
+    background = Color(0xFF211E2A),
+    onBackground = Color(0xFFE7E3F0),
+    surface = Color(0xFF2A2636),
+    onSurface = Color(0xFFE7E3F0),
+    surfaceVariant = Color(0xFF37324A),
+    onSurfaceVariant = Color(0xFFC8C2DA),
+    outline = Color(0xFF8B84A6),
+    error = Color(0xFFCF9AA2),
+    onError = Color(0xFF2A1A1E)
+)
+
 @Composable
 fun App() {
+    MaterialTheme(colorScheme = AppColors) {
+        AppBody()
+    }
+}
+
+@Composable
+private fun AppBody() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -55,8 +82,15 @@ fun App() {
         val t1 = steps.getOrNull(0)?.value
         val t2 = if (Session.tariff == 2) steps.getOrNull(1)?.value else null
         val sum = if (Session.tariff == 2) steps.getOrNull(2)?.value else t1
-        val photos = steps.mapNotNull { it.photoFile }
-        photos.forEach { f -> PhotoSaver.saveToAlbum(ctx, f) }
+        // имена фото в альбоме: "уч 5, Т1.jpg" / "уч 5, Т2.jpg" / "уч 5, Сумма.jpg"
+        val photos = mutableListOf<java.io.File>()
+        steps.forEachIndexed { i, s ->
+            s.photoFile?.let { f ->
+                val lbl = if (Session.tariff == 2) s.label else "Сумма"
+                PhotoSaver.saveToAlbum(ctx, f, baseName = "уч " + Session.plot + ", " + lbl)
+                photos.add(f)
+            }
+        }
         val rec = Repo.add(ctx, Session.plot, Session.tariff, t1, t2, sum, photos)
         Session.lastSaved = rec
         Session.reset()
@@ -67,6 +101,8 @@ fun App() {
             val i = step.coerceIn(0, Session.results.size - 1)
             val s = Session.results[i]
             Session.results[i] = s.copy(photoFile = file, fromGallery = fromGallery)
+            // после снимка с камеры возвращаемся к списку шагов
+            if (backStack.lastOrNull() is Screen.Camera) pop()
         } else {
             Session.pendingSourceFile = file
             push(Screen.Crop(step))
@@ -161,6 +197,12 @@ fun App() {
             step = scr.step,
             onPhoto = { st, file, fromGallery -> photoTaken(st, file, fromGallery) },
             onStartCamera = { st -> push(Screen.Camera(st)) },
+            onJump = { st ->
+                // переход к другому шагу фото в ручном режиме
+                if (backStack.lastOrNull() is Screen.Capture) {
+                    backStack = backStack.dropLast(1) + Screen.Capture(st)
+                }
+            },
             onSave = { saveReading(context); goHome(); push(Screen.Saved) },
             onCancel = { Session.reset(); goHome() }
         )

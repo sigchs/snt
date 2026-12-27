@@ -18,12 +18,6 @@ fun ConfirmScreen(step: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
     val two = Session.tariff == 2
     val label = Session.labels.getOrNull(step) ?: "Показание"
 
-    var value by remember { mutableStateOf(Session.pendingBest ?: "") }
-
-    // допустимы только целые числа от 1 до 999999
-    val validReading = value.isNotEmpty() &&
-            (value.toLongOrNull() ?: 0L) in 1L..ru.snt.meter.OcrEngine.MAX_READING
-
     // для "Сумма": ожидание = Т1 + Т2
     val expected: String? = if (two && label == "Сумма") {
         val a = Session.results.getOrNull(0)?.value?.filter { it.isDigit() } ?: ""
@@ -32,6 +26,20 @@ fun ConfirmScreen(step: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
             (a.toLong() + b.ifEmpty { "0" }.toLong()).toString()
         } catch (e: Exception) { null }
     } else null
+
+    // соседнее поле для контекстного ранжирования: Т2 подбирается по разрядности Т1
+    val sibling: String? = if (two && label == "Т2") {
+        Session.results.getOrNull(0)?.value?.filter { it.isDigit() }?.ifEmpty { null }
+    } else null
+
+    // варианты с учётом контекста: совпадение с суммой — первым, разрядность соседа — выше
+    val ranked = ru.snt.meter.OcrEngine.rankedFor(Session.pendingCandidates, expected, sibling)
+
+    var value by remember(ranked) { mutableStateOf(ranked.firstOrNull() ?: Session.pendingBest ?: "") }
+
+    // допустимы только целые числа от 1 до 999999
+    val validReading = value.isNotEmpty() &&
+            (value.toLongOrNull() ?: 0L) in 1L..ru.snt.meter.OcrEngine.MAX_READING
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -48,7 +56,7 @@ fun ConfirmScreen(step: Int, onDone: (String) -> Unit, onCancel: () -> Unit) {
             )
         }
 
-        val cands = Session.pendingCandidates.take(4)
+        val cands = ranked.take(4)
         if (cands.isNotEmpty()) {
             Text("Варианты распознавания — нажмите, чтобы подставить:",
                 style = MaterialTheme.typography.bodySmall)

@@ -97,7 +97,7 @@ fun CropScreen(bitmap: Bitmap, onDone: (Bitmap) -> Unit, onCancel: () -> Unit) {
                     drawRect(frameColor.copy(alpha = 0.10f), topLeft = sr.topLeft, size = sr.size)
                     // толстая бледно-фиолетовая рамка
                     drawRect(frameColor, topLeft = sr.topLeft, size = sr.size,
-                        style = Stroke(width = 6.dp.toPx()))
+                        style = Stroke(width = 8.dp.toPx()))
                     // тонкая белая сердцевина — рамка видна на любом фоне
                     drawRect(Color.White, topLeft = sr.topLeft, size = sr.size,
                         style = Stroke(width = 2.dp.toPx()))
@@ -105,7 +105,7 @@ fun CropScreen(bitmap: Bitmap, onDone: (Bitmap) -> Unit, onCancel: () -> Unit) {
                 if (dragPoints.size > 1) {
                     for (i in 0 until dragPoints.size - 1) {
                         drawLine(frameColor, dragPoints[i], dragPoints[i + 1],
-                            strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+                            strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
                     }
                 }
             }

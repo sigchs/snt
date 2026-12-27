@@ -83,29 +83,15 @@ fun JournalScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = { exportBusy = true; scope.launch(Dispatchers.IO) {
-                    val res = ru.snt.meter.Exporter.export(context, Months.current())
-                    exportMsg = res?.displayPath ?: "Нет данных для экспорта"
-                    exportBusy = false
-                } },
-                enabled = !exportBusy,
-                modifier = Modifier.weight(1f)
-            ) { Text("Экспорт (месяц)") }
-            OutlinedButton(
-                onClick = { exportBusy = true; scope.launch(Dispatchers.IO) {
-                    val res = ru.snt.meter.Exporter.export(context, null)
-                    exportMsg = res?.displayPath ?: "Нет данных для экспорта"
-                    exportBusy = false
-                } },
-                enabled = !exportBusy,
-                modifier = Modifier.weight(1f)
-            ) { Text("Экспорт (все)") }
-        }
+        OutlinedButton(
+            onClick = { exportBusy = true; scope.launch(Dispatchers.IO) {
+                val res = ru.snt.meter.Exporter.export(context, Months.current())
+                exportMsg = res?.displayPath ?: "Нет данных для экспорта"
+                exportBusy = false
+            } },
+            enabled = !exportBusy,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).height(56.dp)
+        ) { Text("Экспорт в Excel (месяц)") }
     }
 
     editReading?.let { r ->

@@ -55,22 +55,42 @@ object OcrEngine {
     }
 
     /**
-     * Разбирает строку на допустимые числа.
-     * Дробная часть (после запятой/точки) отбрасывается: "15988,45" -> "15988".
+     * Разбирает строку на допустимые числа. В показания годится ТОЛЬКО целая часть:
+     * всё после запятой/точки отбрасывается: "57238.42" -> "57238", "7998.166" -> "7998".
+     * Склейка делается только когда пробел разорвал саму целую часть: "0040 3.9" -> "00403".
      */
     private fun validNumbers(line: String): List<String> {
         val out = LinkedHashSet<String>()
-        // сначала вычленяем пары "целая,дробная" — оставляем только целую часть
-        val fraction = Regex("(\\d{1,6})[,.;:](\\d{1,3})(?!\\d)")
+        // 1) "целая.дробная" — берём только целую часть, дробь удаляется вместе с разделителем
+        val fraction = Regex("(\\d{1,6})\\s*[,.;:]\\s*(\\d{1,3})(?!\\d)")
         fraction.findAll(line).forEach { m ->
             val ip = m.groupValues[1]
             if (isValidReading(ip)) out.add(ip)
         }
-        val work = line.replace(Regex("\\d{1,6}[,.;:]\\d{1,3}(?!\\d)"), " ")
-        // токены, разделённые пробелами и прочими не-цифрами
-        work.split(Regex("[^0-9A-Za-z\u0400-\u04FF$&?]+")).forEach { tok ->
-            val d = digitsOf(tok)
-            if (isValidReading(d)) out.add(d)
+        // 2) пробел внутри целой части перед разделителем: "0040 3.9" -> "00403".
+        //    Работает только если без склейки целая часть короче 4 цифр — иначе это
+        //    два разных числа, а не разорванное показание
+        val glued = Regex("(\\d{2,5})\\s+(\\d{1,2})\\s*[,.;:]\\s*(\\d{1,3})(?!\\d)")
+        glued.findAll(line).forEach { m ->
+            val g = m.groupValues[1] + m.groupValues[2]
+            if (g.length in 4..6 && isValidReading(g)) out.add(g)
+        }
+        val work = line.replace(Regex("\\d{1,6}\\s*[,.;:]\\s*\\d{1,3}(?!\\d)"), " ")
+        // 3) отдельные числа. Обрывок из 1-3 цифр, стоящий сразу справа от длинного
+        //    числа на той же строке — почти всегда нераспознанная дробная часть
+        //    ("57238 42", "7998 166") — отбрасываем целиком
+        val tokens = Regex("\\d+").findAll(work).map { it.value to it.range }.toList()
+        tokens.forEachIndexed { i, (v, rg) ->
+            val d = digitsOf(v)
+            if (!isValidReading(d)) return@forEachIndexed
+            if (d.length <= 3) {
+                val afterLong = tokens.any { j ->
+                    j.second.last < rg.first && rg.first - j.second.last <= 2 &&
+                        digitsOf(j.first).length >= 4
+                }
+                if (afterLong) return@forEachIndexed
+            }
+            out.add(d)
         }
         // вся строка подряд — только если это допустимое число
         val joined = digitsOf(work)
@@ -78,20 +98,24 @@ object OcrEngine {
         return out.toList()
     }
 
-    /** Убирает шумовые короткие кандидаты, если есть осмысленное длинное число. */
-    private fun cleanup(candidates: LinkedHashSet<String>): List<String> {
-        if (candidates.any { it.length >= 4 }) {
-            candidates.removeAll { it.length <= 2 }
-        }
-        return candidates.toList()
-    }
+    private class OcrLine(val text: String, val cyFrac: Float, val hFrac: Float)
 
-    private suspend fun recognizeBitmap(bmp: Bitmap): List<String> {
+    private suspend fun recognizeLines(bmp: Bitmap): List<OcrLine> {
         val image = InputImage.fromBitmap(bmp, 0)
         return withContext(Dispatchers.IO) {
             try {
                 val res = recognizer.process(image).await()
-                res.textBlocks.flatMap { it.lines }.map { it.text }
+                res.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                    val t = ln.text
+                    if (t.isBlank()) return@mapNotNull null
+                    val bb = ln.boundingBox
+                    if (bb == null) OcrLine(t, 0.5f, 0f)
+                    else OcrLine(
+                        t,
+                        (bb.top + bb.bottom) / 2f / bmp.height,
+                        (bb.bottom - bb.top).toFloat() / bmp.height
+                    )
+                }
             } catch (e: Exception) {
                 emptyList()
             }
@@ -175,18 +199,23 @@ object OcrEngine {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(src.width * src.height)
         src.getPixels(pixels, 0, src.width, 0, 0, src.width, src.height)
-        var mn = 255
-        var mx = 0
-        for (p in pixels) {
-            val v = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3
-            if (v < mn) mn = v
-            if (v > mx) mx = v
-        }
+        val hist = IntArray(256)
+        for (p in pixels) hist[(Color.red(p) + Color.green(p) + Color.blue(p)) / 3]++
+        // хвосты гистограммы 1%..99% вместо минимума/максимума: одиночный блик
+        // или тень больше не «съедает» контраст бледного LCD счётчика
+        val clip = pixels.size / 100
+        var mn = 0
+        var acc = 0
+        while (mn < 255 && acc < clip) { acc += hist[mn]; mn++ }
+        var mx = 255
+        acc = 0
+        while (mx > 0 && acc < clip) { acc += hist[mx]; mx-- }
+        if (mx <= mn + 4) { mn = 0; mx = 255 }
         val range = max(1, mx - mn)
         for (i in pixels.indices) {
             val p = pixels[i]
             var v = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3
-            v = ((v - mn) * 255 / range)
+            v = ((v - mn) * 255 / range).coerceIn(0, 255)
             if (invert) v = 255 - v
             pixels[i] = Color.rgb(v, v, v)
         }
@@ -250,24 +279,92 @@ object OcrEngine {
         return out
     }
 
-    /** Распознавание по всем проходам; приоритет — результат без красной дробной части. */
+    /**
+     * Контекстное ранжирование вариантов для экрана подтверждения.
+     * 1) Совпадение с ожидаемым значением (для "Сумма" — это Т1 + Т2) ставится первым.
+     * 2) При двухтарифном счётчике поднимаются варианты той же разрядности, что и
+     *    уже введённое соседнее поле (Т1 и Т2 обычно одной длины).
+     * 3) Короткие обрывки (1–2 цифры) отсеиваются, если есть кандидаты длиннее.
+     */
+    fun rankedFor(candidates: List<String>, expected: String?, sibling: String?): List<String> {
+        var list = candidates
+        if (list.any { it.length >= 3 }) {
+            val kept = list.filter { it.length >= 3 }
+            if (kept.isNotEmpty()) list = kept
+        }
+        if (!expected.isNullOrEmpty()) {
+            val hit = list.firstOrNull { it == expected }
+            if (hit != null) list = listOf(hit) + list.filterNot { it == hit }
+        }
+        if (!sibling.isNullOrEmpty()) {
+            val sl = sibling.length
+            list = list.sortedByDescending { if (it.length == sl) 1 else 0 }
+        }
+        return list
+    }
+
+    /** Служебные числа с этикеток и шильдиков (ГОСТ, imp, 230V, модель):
+     *  не запрещены, но попадают в показания редко — вес снижен. */
+    private fun noiseFactor(n: String): Double {
+        if (n in NOISE_TOKENS) return 0.15
+        if (n.length in 3..4 && (n.startsWith("19") || n.startsWith("20"))) return 0.25
+        return 1.0
+    }
+
+    private val NOISE_TOKENS = setOf(
+        "31818", "31819", "3200", "3269", "230", "145", "102", "201", "123",
+        "60", "50", "610", "220", "240", "1021", "2021", "1450"
+    )
+
+    /**
+     * Распознавание по всем проходам.
+     * Варианты ранжируются: длина числа (4..6 цифр), положение строки в кадре
+     * (показания обычно выше служебных надписей) и высота строки (крупные цифры дисплея
+     * надёжнее мелких надписей на корпусе). Лучший вариант идёт первым.
+     */
     suspend fun recognize(src: Bitmap): OcrOutput = withContext(Dispatchers.IO) {
-        val primary = LinkedHashSet<String>()
-        val secondary = LinkedHashSet<String>()
+        val acc = LinkedHashMap<String, Double>()
+        val seen = HashMap<String, Int>()
         passes(src).forEachIndexed { idx, bmp ->
-            val raw = recognizeBitmap(bmp)
-            val target = if (idx < 4) primary else secondary
-            raw.forEach { line -> validNumbers(line).forEach { target.add(it) } }
-            validNumbers(raw.joinToString(" ")).forEach { target.add(it) }
+            val wPass = if (idx < 4) 1.0 else 0.6
+            val lines = recognizeLines(bmp)
+            lines.forEach { ln ->
+                validNumbers(ln.text).forEach { n ->
+                    val base = when {
+                        n.length >= 5 -> 60.0
+                        n.length == 4 -> 50.0
+                        n.length == 3 -> 25.0
+                        else -> 8.0
+                    }
+                    val topBonus = (1.0 - ln.cyFrac) * 20.0
+                    val hBonus = (ln.hFrac.coerceAtMost(0.25) / 0.25) * 15.0
+                    val s = (base + topBonus + hBonus) * wPass * noiseFactor(n)
+                    if (s > (acc[n] ?: 0.0)) acc[n] = s
+                    seen[n] = (seen[n] ?: 0) + 1
+                }
+            }
+            // все цифры строки подряд — как один вариант
+            validNumbers(lines.joinToString(" ") { it.text }).forEach { j ->
+                val s = when {
+                    j.length >= 5 -> 55.0
+                    j.length == 4 -> 45.0
+                    else -> 10.0
+                } * noiseFactor(j)
+                if (s > (acc[j] ?: 0.0)) acc[j] = s
+                seen[j] = (seen[j] ?: 0) + 1
+            }
         }
+        // вариант, прочитанный в нескольких проходах, надёжнее: поднимаем его
+        val entries = acc.entries
+            .map { (k, v) -> k to v + 8.0 * ((seen[k] ?: 1) - 1).coerceAtMost(3) }
+            .sortedByDescending { it.second }
         val candidates = LinkedHashSet<String>()
-        cleanup(primary).forEach { candidates.add(it) }
-        cleanup(secondary).forEach { candidates.add(it) }
-        val best = candidates.maxByOrNull { c ->
-            // приоритет: длина 4..6, затем близость к "круглому" счёту
-            if (c.length in 4..6) 100 - c.length else c.length
+        if (entries.any { it.key.length >= 4 }) {
+            entries.filter { it.key.length > 2 }.forEach { candidates.add(it.key) }
+        } else {
+            entries.forEach { candidates.add(it.key) }
         }
-        OcrOutput(best, candidates.toList())
+        OcrOutput(candidates.firstOrNull(), candidates.toList())
     }
 
     private class DigitLine(val rect: android.graphics.Rect, val digits: Int) {
@@ -314,8 +411,12 @@ object OcrEngine {
                     clusters.add(mutableListOf(ln))
                 }
             }
-            val bestCluster = clusters.maxByOrNull { cl -> cl.sumOf { it.weight } }
-                ?: return@withContext null
+            val bestCluster = clusters.maxByOrNull { cl ->
+                val digitSum = cl.sumOf { it.weight }
+                val avgY = cl.map { (it.rect.top + it.rect.bottom) / 2.0 }.average() / src.height
+                // выше в кадре — вероятнее дисплей показаний, а не служебная надпись внизу
+                digitSum * (1.3 - avgY)
+            } ?: return@withContext null
             var l = bestCluster.minOf { it.rect.left }
             var t = bestCluster.minOf { it.rect.top }
             var r = bestCluster.maxOf { it.rect.right }

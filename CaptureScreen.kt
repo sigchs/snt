@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,6 +21,7 @@ fun CaptureScreen(
     step: Int,
     onPhoto: (Int, File, Boolean) -> Unit,
     onStartCamera: (Int) -> Unit,
+    onJump: (Int) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -34,7 +36,7 @@ fun CaptureScreen(
     var askAssign by remember { mutableStateOf(false) }
     var assignFile by remember { mutableStateOf<File?>(null) }
 
-    fun allDone(): Boolean = Session.results.all { it.photoFile != null }
+    fun anyPhoto(): Boolean = Session.results.any { it.photoFile != null }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -61,13 +63,16 @@ fun CaptureScreen(
         Text("Шаг ${idx + 1} из $total: ${labels[idx]}", style = MaterialTheme.typography.titleMedium)
 
         if (manual) {
-            // статус шагов в ручном режиме
+            // статус шагов в ручном режиме: тап по строке — переход к этому шагу
             Session.results.forEachIndexed { i, s ->
                 val photoTxt = if (s.photoFile != null) "фото ✓" else "фото не приложено"
-                Text("${s.label}: ${s.value ?: "—"} · $photoTxt",
+                Text(
+                    "${s.label}: ${s.value ?: "—"} · $photoTxt",
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (s.photoFile != null) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline)
+                            else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.clickable { onJump(i) }
+                )
             }
         }
 
@@ -85,9 +90,19 @@ fun CaptureScreen(
             modifier = Modifier.fillMaxWidth()
         ) { Text("Выбрать из галереи") }
 
-        if (manual && allDone()) {
+        if (manual) {
+            // фото в ручном режиме необязательны: можно пропустить шаг или сохранить сразу
+            if (idx < total - 1) {
+                OutlinedButton(
+                    onClick = { onJump(idx + 1) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Пропустить фото") }
+            }
             Spacer(Modifier.height(8.dp))
-            Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
+            Button(
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (anyPhoto()) "Сохранить" else "Сохранить без фото") }
         }
 
         Spacer(Modifier.weight(1f))
