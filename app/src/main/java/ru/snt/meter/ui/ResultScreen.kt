@@ -143,13 +143,14 @@ fun ResultScreen(cropped: Bitmap, onSaved: () -> Unit, onCancel: () -> Unit) {
 
         Spacer(Modifier.height(10.dp))
 
-        if (ocr.candidates.isNotEmpty()) {
+        val ocrRes = ocr
+        if (ocrRes != null && ocrRes.candidates.isNotEmpty()) {
             Text("Распознанные значения (нажмите, чтобы подставить):", fontSize = 16.sp)
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 120.dp),
                 modifier = Modifier.heightIn(max = 150.dp)
             ) {
-                items(ocr.candidates) { c ->
+                items(ocrRes.candidates) { c ->
                     OutlinedButton(
                         onClick = { applyCandidate(c) },
                         modifier = Modifier.padding(4.dp).height(48.dp)
