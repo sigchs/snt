@@ -54,7 +54,7 @@ fun CameraScreen(onCaptured: (File) -> Unit, onCancel: () -> Unit) {
         }
     }
     DisposableEffect(lifecycleOwner) {
-        onDispose { controller.enableTorch(false) }
+        onDispose { runCatching { controller.enableTorch(false) } }
     }
 
     if (!hasPermission) {
@@ -87,7 +87,7 @@ fun CameraScreen(onCaptured: (File) -> Unit, onCancel: () -> Unit) {
         ) {
             TextButton(onClick = {
                 flash = !flash
-                controller.enableTorch(flash)
+                runCatching { controller.enableTorch(flash) }
             }) { Text(if (flash) "Вспышка вкл" else "Вспышка выкл") }
 
             Spacer(Modifier.weight(1f))

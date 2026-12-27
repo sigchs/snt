@@ -37,6 +37,9 @@ fun App() {
 
     val current = backStack.last()
 
+    // автоочистка записей старше трёх месяцев при запуске
+    LaunchedEffect(Unit) { Repo.cleanup(context) }
+
     fun saveReading(ctx: Context) {
         val steps = Session.results
         val t1 = steps.getOrNull(0)?.value

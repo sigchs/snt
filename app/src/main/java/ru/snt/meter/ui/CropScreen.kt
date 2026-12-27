@@ -35,7 +35,8 @@ fun CropScreen(bitmap: Bitmap, onDone: (Bitmap) -> Unit, onCancel: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
 
     androidx.compose.runtime.LaunchedEffect(bitmap) {
-        zone = OcrEngine.detectZone(bitmap)
+        val r = OcrEngine.detectZone(bitmap)
+        zone = r?.let { GeomRect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
         searching = false
     }
 
@@ -86,7 +87,7 @@ fun CropScreen(bitmap: Bitmap, onDone: (Bitmap) -> Unit, onCancel: () -> Unit) {
                     right = r.right * scale + dx,
                     bottom = r.bottom * scale + dy
                 )
-                val stroke = Stroke(width = 4f, color = Color(0xFFD32F2F))
+                val stroke = Stroke(width = 4f)
                 val shown = manualCrop ?: zone
                 if (shown != null) {
                     val sr = toScreen(shown)

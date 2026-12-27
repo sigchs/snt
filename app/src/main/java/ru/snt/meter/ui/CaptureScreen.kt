@@ -49,7 +49,7 @@ fun CaptureScreen(
             assignFile = f
             askAssign = true
         } else {
-            onPhoto(idx, f, fromGallery = true)
+            onPhoto(idx, f, true)
         }
     }
 
@@ -106,7 +106,7 @@ fun CaptureScreen(
                             askAssign = false
                             val f = assignFile
                             assignFile = null
-                            if (f != null) onPhoto(i, f, fromGallery = true)
+                            if (f != null) onPhoto(i, f, true)
                         }, modifier = Modifier.fillMaxWidth()) { Text(label) }
                     }
                 }

@@ -40,7 +40,7 @@ object Exporter {
             val maxLen = rows.maxOfOrNull { row ->
                 row.getOrNull(col)?.length ?: 0
             } ?: 0
-            (maxLen + 3).coerceAtLeast(8.0).toDouble()
+            (maxLen + 3).coerceAtLeast(8).toDouble()
         }
 
         val monthForName = month ?: Months.current()
