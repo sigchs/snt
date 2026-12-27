@@ -1,162 +1,123 @@
 package ru.snt.meter.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import ru.snt.meter.Exporter
+import ru.snt.meter.Months
 import ru.snt.meter.Repo
 import ru.snt.meter.Reading
-import ru.snt.meter.Screen
 import ru.snt.meter.Session
-import ru.snt.meter.monthKey
-import ru.snt.meter.nav
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 @Composable
-fun MainScreen() {
+fun MainScreen(onStart: (Int, Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var monthOffset by remember { mutableStateOf(0) }
+    var refresh by remember { mutableStateOf(0) }
+
     var showPlotPicker by remember { mutableStateOf(false) }
-    var showTariff by remember { mutableStateOf(false) }
-    var showExport by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Reading?>(null) }
-    var monthOffset by remember { mutableStateOf(0) } // 0 — текущий месяц, -1 и -2 — предыдущие
+    var pendingPlot by remember { mutableStateOf(0) }
+    var showTariffPicker by remember { mutableStateOf(false) }
+    var showMethod by remember { mutableStateOf(false) }
+    var editReading by remember { mutableStateOf<Reading?>(null) }
+    var exportMsg by remember { mutableStateOf<String?>(null) }
+    var exportBusy by remember { mutableStateOf(false) }
 
-    val sdf = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
+    val month = Months.minus(monthOffset)
+    val readings = remember(month, refresh) { Repo.readingsForMonth(context, month) }
 
-    val monthTitle = remember(monthOffset) {
-        val c = Calendar.getInstance()
-        c.add(Calendar.MONTH, monthOffset)
-        SimpleDateFormat("MMMM yyyy", Locale("ru")).format(c.time)
-            .replaceFirstChar { it.uppercase() }
-    }
-
-    // Считаем без remember: чтение Repo.readings подписывает экран на изменения списка
-    val monthReadings = run {
-        val c = Calendar.getInstance()
-        c.add(Calendar.MONTH, monthOffset)
-        val key = c.get(Calendar.YEAR) * 12L + c.get(Calendar.MONTH)
-        Repo.readings.filter { monthKey(it.time) == key }
-    }
-
-    fun doExport(list: List<Reading>) {
-        scope.launch {
-            val path = withContext(Dispatchers.IO) {
-                val bytes = Exporter.buildXlsx(list)
-                Exporter.save(context, bytes)
-            }
-            Session.exportMessage = "Экспорт: $path"
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        // Шапка: название приложения + месяц (заголовок экрана) + переключение месяцев
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (monthOffset > -2) monthOffset-- }) {
-                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий месяц")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("СНТ Счётчик", style = MaterialTheme.typography.titleSmall)
-                Text(monthTitle, style = MaterialTheme.typography.headlineSmall)
-            }
-            IconButton(onClick = { if (monthOffset < 0) monthOffset++ }) {
-                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Следующий месяц")
-            }
-        }
-        if (monthOffset < 0) {
-            Text(
-                "Коррекция ранее снятых показаний",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-
-        Button(
-            onClick = { showPlotPicker = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Снять показания") }
-
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedButton(
-            onClick = { showExport = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Экспорт в Excel") }
-
-        Spacer(Modifier.height(16.dp))
-        Text("Показания за месяц", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-
-        if (monthReadings.isEmpty()) {
-            Text("Записей нет", style = MaterialTheme.typography.bodySmall)
-        }
-
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(monthReadings) { r ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clickable { editing = r }
+    Scaffold(
+        topBar = {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Text(
+                    Months.title(month),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 12.dp)) {
-                        Text(
-                            "Участок № ${r.plot}",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        val details = if (r.tariff == 2) {
-                            "Т1: ${r.t1} · Т2: ${r.t2} · Сумма: ${r.sum}"
-                        } else {
-                            "Показание: ${r.sum.ifEmpty { r.t1 }}"
+                    IconButton(onClick = { if (monthOffset < 2) monthOffset++ },
+                        enabled = monthOffset < 2) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Предыдущий месяц")
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = { if (monthOffset > 0) monthOffset-- },
+                        enabled = monthOffset > 0) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Следующий месяц")
+                    }
+                    if (monthOffset > 0) {
+                        Text("Коррекция", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showPlotPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Снять показания")
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { exportBusy = true; scope.launch(Dispatchers.IO) {
+                            val res = ru.snt.meter.Exporter.export(context, Months.current())
+                            exportMsg = res?.displayPath ?: "Нет данных для экспорта"
+                            exportBusy = false
+                        } },
+                        enabled = !exportBusy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Экспорт (месяц)") }
+                    OutlinedButton(
+                        onClick = { exportBusy = true; scope.launch(Dispatchers.IO) {
+                            val res = ru.snt.meter.Exporter.export(context, null)
+                            exportMsg = res?.displayPath ?: "Нет данных для экспорта"
+                            exportBusy = false
+                        } },
+                        enabled = !exportBusy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Экспорт (все)") }
+                }
+            }
+        }
+    ) { pad ->
+        Column(modifier = Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
+            if (readings.isEmpty()) {
+                Text(
+                    "Записей за этот месяц нет",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(top = 24.dp)
+                )
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(readings, key = { it.id }) { r ->
+                        Column(modifier = Modifier.fillMaxWidth()
+                            .clickable { editReading = r }
+                            .padding(vertical = 10.dp)) {
+                            Text("Участок № ${r.plot}", style = MaterialTheme.typography.titleMedium)
+                            val body = if (r.tariff == 2) {
+                                "Т1: ${r.t1 ?: "—"} · Т2: ${r.t2 ?: "—"} · Сумма: ${r.sum ?: "—"}"
+                            } else {
+                                "Показание: ${r.t1 ?: "—"}"
+                            }
+                            Text(body, style = MaterialTheme.typography.bodyMedium)
+                            HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
                         }
-                        Text(details, style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            "${sdf.format(Date(r.time))}" + if (r.photos.isNotEmpty()) " · фото: ${r.photos.size}" else "",
-                            style = MaterialTheme.typography.bodySmall
-                        )
                     }
                 }
             }
@@ -165,64 +126,90 @@ fun MainScreen() {
 
     if (showPlotPicker) {
         PlotPickerDialog(
-            onDismiss = { showPlotPicker = false },
-            onPick = { n ->
+            current = Session.plot,
+            onSelect = { p ->
                 showPlotPicker = false
-                Session.lastPlot = n
-                showTariff = true
-            }
-        )
-    }
-
-    if (showTariff) {
-        val plot = Session.lastPlot
-        TariffDialog(
-            initial = Repo.tariffFor(plot),
-            onDismiss = { showTariff = false },
-            onPick = { tariff ->
-                showTariff = false
-                Repo.setTariff(plot, tariff)
-                Repo.saveTariffs(context)
-                Session.start(plot, tariff)
-                nav.add(Screen.Capture)
-            }
-        )
-    }
-
-    if (showExport) {
-        AlertDialog(
-            onDismissRequest = { showExport = false },
-            title = { Text("Экспорт в Excel") },
-            text = { Text("Выгрузить показания за выбранный месяц или все хранимые?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showExport = false
-                    doExport(monthReadings)
-                }) { Text(monthTitle) }
+                pendingPlot = p
+                Session.plot = p
+                if (Repo.tariffOf(context, p) == null) showTariffPicker = true else showMethod = true
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    showExport = false
-                    doExport(Repo.readings)
-                }) { Text("Все хранимые") }
-            }
+            onDismiss = { showPlotPicker = false }
         )
     }
 
-    editing?.let { r ->
+    if (showTariffPicker) {
+        TariffPickerDialog(
+            onSelect = { t ->
+                showTariffPicker = false
+                Repo.setTariff(context, pendingPlot, t)
+                showMethod = true
+            },
+            onDismiss = { showTariffPicker = false }
+        )
+    }
+
+    if (showMethod) {
+        val t = Repo.tariffOf(context, pendingPlot) ?: 1
+        AlertDialog(
+            onDismissRequest = { showMethod = false },
+            title = { Text("Участок № $pendingPlot") },
+            text = {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Тарифность: ${if (t == 2) "2 тарифа" else "1 тариф"}")
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "изменить",
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable {
+                                showMethod = false
+                                showTariffPicker = true
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Как ввести показания?")
+                }
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = {
+                        showMethod = false
+                        onStart(pendingPlot, false)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("По фото с распознаванием") }
+                    OutlinedButton(onClick = {
+                        showMethod = false
+                        onStart(pendingPlot, true)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Ввести вручную") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showMethod = false }) { Text("Отмена") } }
+        )
+    }
+
+    editReading?.let { r ->
         EditReadingDialog(
             reading = r,
-            onDismiss = { editing = null },
-            onSave = { updated ->
-                Repo.update(context, updated)
-                editing = null
-                Session.savedMessage = "Запись обновлена"
+            onDismiss = { editReading = null },
+            onSave = { upd ->
+                Repo.update(context, upd)
+                editReading = null
+                refresh++
             },
             onDelete = {
-                Repo.delete(context, r.id)
-                editing = null
-                Session.savedMessage = "Запись удалена"
+                Repo.delete(context, r)
+                editReading = null
+                refresh++
             }
+        )
+    }
+
+    exportMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { exportMsg = null },
+            title = { Text("Экспорт") },
+            text = { Text(if (msg.startsWith("Нет")) msg else "Файл сохранён: $msg") },
+            confirmButton = { TextButton(onClick = { exportMsg = null }) { Text("Ок") } }
         )
     }
 }
@@ -234,65 +221,57 @@ private fun EditReadingDialog(
     onSave: (Reading) -> Unit,
     onDelete: () -> Unit
 ) {
-    var t1 by remember { mutableStateOf(reading.t1) }
-    var t2 by remember { mutableStateOf(reading.t2) }
-    var sum by remember { mutableStateOf(reading.sum) }
+    val t1 = remember(reading) { mutableStateOf(reading.t1 ?: "") }
+    val t2 = remember(reading) { mutableStateOf(reading.t2 ?: "") }
+    val sum = remember(reading) { mutableStateOf(reading.sum ?: "") }
+    var delAsk by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Участок № ${reading.plot}") },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = if (reading.tariff == 2) t1.value else sum.value,
+                    onValueChange = {
+                        if (reading.tariff == 2) t1.value = it.filter { c -> c.isDigit() }
+                        else sum.value = it.filter { c -> c.isDigit() }
+                    },
+                    label = { Text(if (reading.tariff == 2) "Т1" else "Показание") },
+                    singleLine = true)
                 if (reading.tariff == 2) {
-                    OutlinedTextField(
-                        value = t1,
-                        onValueChange = { t1 = it },
-                        label = { Text("Т1") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = t2,
-                        onValueChange = { t2 = it },
-                        label = { Text("Т2") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = sum,
-                        onValueChange = { sum = it },
-                        label = { Text("Сумма") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = sum.ifEmpty { t1 },
-                        onValueChange = {
-                            sum = it
-                            t1 = it
-                        },
-                        label = { Text("Показание") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = t2.value,
+                        onValueChange = { t2.value = it.filter { c -> c.isDigit() } },
+                        label = { Text("Т2") }, singleLine = true)
+                    OutlinedTextField(value = sum.value,
+                        onValueChange = { sum.value = it.filter { c -> c.isDigit() } },
+                        label = { Text("Сумма") }, singleLine = true)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onSave(reading.copy(t1 = t1, t2 = t2, sum = sum))
-            }) { Text("Сохранить") }
-        },
-        dismissButton = {
-            androidx.compose.foundation.layout.Row {
-                TextButton(onClick = onDelete) {
-                    Text("Удалить", color = MaterialTheme.colorScheme.error)
-                }
-                TextButton(onClick = onDismiss) { Text("Отмена") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { delAsk = true }) { Text("Удалить") }
+                Button(onClick = {
+                    if (reading.tariff == 2) {
+                        onSave(reading.copy(t1 = t1.value.ifBlank { null },
+                            t2 = t2.value.ifBlank { null },
+                            sum = sum.value.ifBlank { null }))
+                    } else {
+                        onSave(reading.copy(t1 = sum.value.ifBlank { null }, t2 = null, sum = null))
+                    }
+                }) { Text("Сохранить") }
             }
-        }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
+
+    if (delAsk) {
+        AlertDialog(
+            onDismissRequest = { delAsk = false },
+            title = { Text("Удалить запись?") },
+            text = { Text("Показания участка № ${reading.plot} будут удалены.") },
+            confirmButton = { TextButton(onClick = { delAsk = false; onDelete() }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { delAsk = false }) { Text("Отмена") } }
+        )
+    }
 }

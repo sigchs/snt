@@ -1,173 +1,172 @@
 package ru.snt.meter.ui
 
+import android.graphics.Bitmap
 import android.graphics.Rect
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect as GeomRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.snt.meter.ImageUtils
 import ru.snt.meter.OcrEngine
-import ru.snt.meter.Screen
-import ru.snt.meter.Session
-import ru.snt.meter.nav
+import kotlin.math.max
+import kotlin.math.min
 
 @Composable
-fun CropScreen() {
-    val bitmap = Session.cropBitmap
-    if (bitmap == null) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text("Нет фото для обработки")
-            TextButton(onClick = { nav.removeAt(nav.size - 1) }) { Text("Назад") }
-        }
-        return
+fun CropScreen(bitmap: Bitmap, onDone: (Bitmap) -> Unit, onCancel: () -> Unit) {
+    var zone by remember(bitmap) { mutableStateOf<GeomRect?>(null) }
+    var searching by remember { mutableStateOf(true) }
+    var dragPoints by remember { mutableStateOf(listOf<Offset>()) }
+    var manualCrop by remember { mutableStateOf<GeomRect?>(null) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var busy by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(bitmap) {
+        zone = OcrEngine.detectZone(bitmap)
+        searching = false
     }
 
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var container by remember { mutableStateOf(IntSize.Zero) }
-    var selStart by remember(bitmap) { mutableStateOf<Offset?>(null) }
-    var selEnd by remember(bitmap) { mutableStateOf<Offset?>(null) }
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Обведите цифры, если рамка не попала", style = MaterialTheme.typography.bodyMedium)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .onSizeChanged { container = it }
-    ) {
-        val scale = if (bitmap.width == 0 || bitmap.height == 0 || container.width == 0) 1f
-        else minOf(
-            container.width.toFloat() / bitmap.width,
-            container.height.toFloat() / bitmap.height
-        )
-        val w = bitmap.width * scale
-        val h = bitmap.height * scale
-        val offX = (container.width - w) / 2f
-        val offY = (container.height - h) / 2f
-        val density = LocalDensity.current
-        val imgWidthDp = with(density) { w.toDp() }
-        val imgHeightDp = with(density) { h.toDp() }
-
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = null,
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .size(imgWidthDp, imgHeightDp)
-        )
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .weight(1f)
+                .onSizeChanged { boxSize = it }
                 .pointerInput(bitmap) {
-                    detectDragGestures(
-                        onDragStart = { selStart = it; selEnd = it },
-                        onDrag = { change, _ -> selEnd = change.position },
-                        onDragEnd = { },
-                        onDragCancel = { }
-                    )
+                    if (!searching) {
+                        detectDragGestures(
+                            onDragStart = { off ->
+                                dragPoints = listOf(off)
+                                manualCrop = null
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                dragPoints = dragPoints + change.position
+                            },
+                            onDragEnd = {
+                                if (dragPoints.size > 2) {
+                                    val r = boundsOf(dragPoints)
+                                    manualCrop = r
+                                }
+                            }
+                        )
+                    }
                 }
         ) {
-            val s = selStart
-            val e = selEnd
-            if (s != null && e != null) {
-                val left = minOf(s.x, e.x)
-                val top = minOf(s.y, e.y)
-                val right = maxOf(s.x, e.x)
-                val bottom = maxOf(s.y, e.y)
-                drawOval(
-                    Color.Red,
-                    topLeft = Offset(left, top),
-                    size = Size(right - left, bottom - top),
-                    style = Stroke(width = 5f)
+            val scale = fitScale(bitmap, boxSize)
+            val dx = (boxSize.width - bitmap.width * scale) / 2f
+            val dy = (boxSize.height - bitmap.height * scale) / 2f
+
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                fun toScreen(r: GeomRect): GeomRect = GeomRect(
+                    left = r.left * scale + dx,
+                    top = r.top * scale + dy,
+                    right = r.right * scale + dx,
+                    bottom = r.bottom * scale + dy
+                )
+                val stroke = Stroke(width = 4f, color = Color(0xFFD32F2F))
+                val shown = manualCrop ?: zone
+                if (shown != null) {
+                    val sr = toScreen(shown)
+                    drawRect(Color(0xFFD32F2F), topLeft = sr.topLeft, size = sr.size,
+                        style = stroke)
+                }
+                if (dragPoints.size > 1) {
+                    for (i in 0 until dragPoints.size - 1) {
+                        drawLine(Color(0xFFD32F2F), dragPoints[i], dragPoints[i + 1], strokeWidth = 6f)
+                    }
+                }
+            }
+
+            if (searching || busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center).size(44.dp)
                 )
             }
         }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Text(
-                "Обведите цифры пальцем — овал вокруг показаний",
-                color = Color.White,
-                style = MaterialTheme.typography.bodySmall
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(
-                    onClick = { selStart = null; selEnd = null },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Сброс") }
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        val s = selStart
-                        val e = selEnd
-                        busy = true
-                        val cropped = if (s != null && e != null) {
-                            val left = ((minOf(s.x, e.x) - offX) / scale)
-                                .toInt().coerceIn(0, bitmap.width - 1)
-                            val top = ((minOf(s.y, e.y) - offY) / scale)
-                                .toInt().coerceIn(0, bitmap.height - 1)
-                            val right = ((maxOf(s.x, e.x) - offX) / scale)
-                                .toInt().coerceIn(left + 1, bitmap.width)
-                            val bottom = ((maxOf(s.y, e.y) - offY) / scale)
-                                .toInt().coerceIn(top + 1, bitmap.height)
-                            ImageUtils.crop(bitmap, Rect(left, top, right, bottom))
-                        } else {
-                            bitmap
-                        }
-                        scope.launch {
-                            val res = withContext(Dispatchers.Default) {
-                                OcrEngine.recognize(cropped)
-                            }
-                            Session.croppedBitmap = cropped
-                            Session.result = res
-                            busy = false
-                            nav.add(Screen.Result)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (busy) "Распознавание…" else "Распознать") }
-            }
+        Text(
+            when {
+                searching -> "Ищем зону показаний…"
+                zone == null && manualCrop == null -> "Зону найти не удалось — обведите цифры пальцем"
+                else -> "Рамка установлена. Можно обвести область заново."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { manualCrop = null; dragPoints = emptyList() },
+                enabled = zone != null && !busy,
+                modifier = Modifier.weight(1f)
+            ) { Text("Автозона") }
+            OutlinedButton(
+                onClick = { manualCrop = null; dragPoints = emptyList() },
+                enabled = !busy,
+                modifier = Modifier.weight(1f)
+            ) { Text("Сброс") }
+            Button(
+                onClick = {
+                    val scale = fitScale(bitmap, boxSize)
+                    val dx = (boxSize.width - bitmap.width * scale) / 2f
+                    val dy = (boxSize.height - bitmap.height * scale) / 2f
+                    fun toImage(r: GeomRect): Rect = Rect(
+                        ((r.left - dx) / scale).toInt(),
+                        ((r.top - dy) / scale).toInt(),
+                        ((r.right - dx) / scale).toInt(),
+                        ((r.bottom - dy) / scale).toInt()
+                    )
+                    val sel = manualCrop ?: zone
+                    val cropped = if (sel != null) {
+                        ImageUtils.cropBitmap(bitmap, toImage(sel))
+                    } else bitmap
+                    busy = true
+                    onDone(cropped)
+                },
+                enabled = !searching && !busy,
+                modifier = Modifier.weight(1f)
+            ) { Text("Распознать") }
         }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Отмена") }
     }
+}
+
+private fun fitScale(bitmap: Bitmap, boxSize: IntSize): Float {
+    if (boxSize.width <= 0 || boxSize.height <= 0) return 1f
+    val sw = boxSize.width.toFloat() / bitmap.width
+    val sh = boxSize.height.toFloat() / bitmap.height
+    return min(sw, sh)
+}
+
+private fun boundsOf(points: List<Offset>): GeomRect {
+    var l = Float.MAX_VALUE; var t = Float.MAX_VALUE
+    var r = Float.MIN_VALUE; var b = Float.MIN_VALUE
+    points.forEach {
+        l = min(l, it.x); t = min(t, it.y)
+        r = max(r, it.x); b = max(b, it.y)
+    }
+    return GeomRect(l, t, r, b)
 }

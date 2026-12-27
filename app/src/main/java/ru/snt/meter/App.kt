@@ -1,137 +1,181 @@
 package ru.snt.meter
 
-import android.app.Activity
-import android.graphics.Bitmap
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import ru.snt.meter.ui.CameraScreen
-import ru.snt.meter.ui.CaptureScreen
-import ru.snt.meter.ui.CropScreen
-import ru.snt.meter.ui.MainScreen
-import ru.snt.meter.ui.ResultScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import ru.snt.meter.ui.*
 
-sealed interface Screen {
-    data object Main : Screen
-    data object Capture : Screen
-    data object Camera : Screen
-    data object Crop : Screen
-    data object Result : Screen
-}
-
-val nav = mutableStateListOf<Screen>(Screen.Main)
-
-object Session {
-    var lastPlot by mutableStateOf(-1)
-    var plot by mutableStateOf(0)
-    var tariff by mutableStateOf(1)
-    var steps by mutableStateOf(listOf("Т1"))
-    var stepIndex by mutableStateOf(0)
-    val values = LinkedHashMap<String, String>()
-    val photos = LinkedHashMap<String, Bitmap>()
-    val fromCamera = LinkedHashMap<String, Boolean>()
-    var cropBitmap by mutableStateOf<Bitmap?>(null)
-    var croppedBitmap by mutableStateOf<Bitmap?>(null)
-    var cropField by mutableStateOf("")
-    var result by mutableStateOf<OcrResult?>(null)
-    var pendingFieldChoice by mutableStateOf<String?>(null)
-    var savedMessage by mutableStateOf<String?>(null)
-    var exportMessage by mutableStateOf<String?>(null)
-
-    val currentField: String
-        get() = steps.getOrNull(stepIndex) ?: "Т1"
-
-    fun start(newPlot: Int, newTariff: Int) {
-        plot = newPlot
-        tariff = newTariff
-        steps = if (newTariff == 2) listOf("Т1", "Т2", "Сумма") else listOf("Т1")
-        stepIndex = 0
-        values.clear()
-        photos.clear()
-        fromCamera.clear()
-        cropBitmap = null
-        croppedBitmap = null
-        result = null
-        pendingFieldChoice = null
-    }
+sealed class Screen {
+    object Main : Screen()
+    object ManualEntry : Screen()
+    data class Capture(val step: Int) : Screen()
+    data class Camera(val step: Int) : Screen()
+    data class Crop(val step: Int) : Screen()
+    data class Confirm(val step: Int) : Screen()
+    object Saved : Screen()
 }
 
 @Composable
 fun App() {
     val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        Repo.load(context)
-        Repo.cleanup(context) // удаляем записи старше трёх месяцев
+    val scope = rememberCoroutineScope()
+
+    var backStack by remember { mutableStateOf(listOf<Screen>(Screen.Main as Screen)) }
+    var startAsk by remember { mutableStateOf(true) }
+
+    fun push(s: Screen) { backStack = backStack + s }
+    fun pop() { if (backStack.size > 1) backStack = backStack.dropLast(1) }
+    fun goMain() { backStack = listOf(Screen.Main) }
+
+    val current = backStack.last()
+
+    fun saveReading(ctx: Context) {
+        val steps = Session.results
+        val t1 = steps.getOrNull(0)?.value
+        val t2 = if (Session.tariff == 2) steps.getOrNull(1)?.value else null
+        val sum = if (Session.tariff == 2) steps.getOrNull(2)?.value else t1
+        val photos = steps.mapNotNull { it.photoFile }
+        photos.forEach { f -> PhotoSaver.saveToAlbum(ctx, f) }
+        val rec = Repo.add(ctx, Session.plot, Session.tariff, t1, t2, sum, photos)
+        Session.lastSaved = rec
+        Session.reset()
     }
 
-    LaunchedEffect(Session.savedMessage) {
-        Session.savedMessage?.let {
-            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
-            Session.savedMessage = null
+    fun photoTaken(step: Int, file: java.io.File, fromGallery: Boolean) {
+        if (Session.manual) {
+            val i = step.coerceIn(0, Session.results.size - 1)
+            val s = Session.results[i]
+            Session.results[i] = s.copy(photoFile = file, fromGallery = fromGallery)
+        } else {
+            Session.pendingSourceFile = file
+            push(Screen.Crop(step))
         }
     }
-    LaunchedEffect(Session.exportMessage) {
-        Session.exportMessage?.let {
-            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
-            Session.exportMessage = null
+
+    fun finishStep(step: Int, value: String) {
+        val i = step.coerceIn(0, Session.results.size - 1)
+        val s = Session.results[i]
+        Session.results[i] = s.copy(value = value, photoFile = Session.pendingSourceFile ?: s.photoFile)
+        Session.pendingSourceFile = null
+        Session.pendingCropBitmap = null
+        Session.pendingCandidates = emptyList()
+        Session.pendingBest = null
+        if (i == Session.results.size - 1) {
+            saveReading(context)
+            goMain()
+            push(Screen.Saved)
+        } else {
+            goMain()
+            push(Screen.Capture(i + 1))
         }
     }
 
-    var showStart by remember { mutableStateOf(true) }
-    var showExit by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = nav.size == 1) { showExit = true }
-    BackHandler(enabled = nav.size > 1) { nav.removeAt(nav.size - 1) }
-
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            when (nav.last()) {
-                Screen.Main -> MainScreen()
-                Screen.Capture -> CaptureScreen()
-                Screen.Camera -> CameraScreen()
-                Screen.Crop -> CropScreen()
-                Screen.Result -> ResultScreen()
-            }
+    // системная кнопка "Назад"
+    BackHandler(enabled = true) {
+        when {
+            current is Screen.Main && backStack.size == 1 -> { /* подтверждение выхода ниже */ }
+            else -> pop()
         }
     }
-
-    if (showStart) {
+    // отдельный обработчик выхода с главного экрана
+    var exitAsk by remember { mutableStateOf(false) }
+    if (current is Screen.Main && backStack.size == 1) {
+        BackHandler(enabled = true) { exitAsk = true }
+    }
+    if (exitAsk) {
         AlertDialog(
-            onDismissRequest = { showStart = false },
-            title = { Text("СНТ Счётчик") },
-            text = { Text("Что делаем?") },
+            onDismissRequest = { exitAsk = false },
+            title = { Text("Выйти?") },
+            text = { Text("Закрыть приложение?") },
             confirmButton = {
-                TextButton(onClick = { showStart = false }) { Text("Новый месяц снятия показаний") }
+                TextButton(onClick = { exitAsk = false;
+                    (context as? android.app.Activity)?.finish() }) { Text("Выйти") }
+            },
+            dismissButton = { TextButton(onClick = { exitAsk = false }) { Text("Остаться") } }
+        )
+    }
+
+    if (startAsk) {
+        AlertDialog(
+            onDismissRequest = { startAsk = false },
+            title = { Text("Начало работы") },
+            text = { Text("Новый месяц снятия показаний или коррекция снятых ранее?") },
+            confirmButton = {
+                TextButton(onClick = { startAsk = false; goMain() }) { Text("Новый месяц") }
             },
             dismissButton = {
-                TextButton(onClick = { showStart = false }) { Text("Коррекция снятых ранее") }
+                TextButton(onClick = { startAsk = false; goMain() }) { Text("Коррекция снятых ранее") }
             }
         )
     }
 
-    if (showExit) {
-        AlertDialog(
-            onDismissRequest = { showExit = false },
-            title = { Text("Выйти из приложения?") },
-            confirmButton = {
-                TextButton(onClick = { (context as? Activity)?.finish() }) { Text("Выйти") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExit = false }) { Text("Остаться") }
-            }
+    when (val scr = current) {
+        is Screen.Main -> MainScreen(onStart = { plot, manual ->
+            Session.plot = plot
+            Session.tariff = Repo.tariffOf(context, plot) ?: 1
+            Session.manual = manual
+            Session.initSteps()
+            if (manual) push(Screen.ManualEntry) else push(Screen.Capture(0))
+        })
+
+        is Screen.ManualEntry -> ManualEntryScreen(
+            onNext = { push(Screen.Capture(0)) },
+            onCancel = { Session.reset(); goMain() }
         )
+
+        is Screen.Capture -> CaptureScreen(
+            step = scr.step,
+            onPhoto = { st, file, fromGallery -> photoTaken(st, file, fromGallery) },
+            onStartCamera = { st -> push(Screen.Camera(st)) },
+            onSave = { saveReading(context); goMain(); push(Screen.Saved) },
+            onCancel = { Session.reset(); goMain() }
+        )
+
+        is Screen.Camera -> CameraScreen(
+            onCaptured = { file -> photoTaken(scr.step, file, fromGallery = false) },
+            onCancel = { pop() }
+        )
+
+        is Screen.Crop -> {
+            val bmp = remember(scr.step) { Session.pendingSourceFile?.let { ImageUtils.decodeDownscaled(it) } }
+            if (bmp == null) {
+                LaunchedEffect(Unit) {
+                    Toast.makeText(context, "Не удалось открыть фото", Toast.LENGTH_SHORT).show()
+                    pop()
+                }
+            } else {
+                CropScreen(
+                    bitmap = bmp,
+                    onDone = { cropped ->
+                        scope.launch {
+                            val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                OcrEngine.recognize(cropped)
+                            }
+                            Session.pendingCropBitmap = cropped
+                            Session.pendingCandidates = res.candidates
+                            Session.pendingBest = res.best
+                            push(Screen.Confirm(scr.step))
+                        }
+                    },
+                    onCancel = { pop() }
+                )
+            }
+        }
+
+        is Screen.Confirm -> ConfirmScreen(
+            step = scr.step,
+            onDone = { value -> finishStep(scr.step, value) },
+            onCancel = { pop() }
+        )
+
+        is Screen.Saved -> ResultScreen(onContinue = { goMain() })
     }
 }

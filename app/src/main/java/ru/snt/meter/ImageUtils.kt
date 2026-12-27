@@ -5,146 +5,78 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 
 object ImageUtils {
+    private const val TAG = "ImageUtils"
+    private const val MAX_DIM = 1600
 
-    /**
-     * Надёжная загрузка фото по URI (галерея, камера, облачные провайдеры).
-     * Схема: сначала копируем поток в локальный файл кеша (некоторые
-     * провайдеры и оболочки телефонов отдают одноразовый или «медленный»
-     * поток), затем декодируем из файла с запасными вариантами.
-     */
-    fun decodeScaled(context: Context, uri: Uri, maxSide: Int = 2048): Bitmap? {
+    /** Копирует выбранное из галереи фото во временный файл в кэше приложения. */
+    fun copyUriToCache(c: Context, uri: Uri): File? {
         return try {
-            val cacheFile = File(context.cacheDir, "picked_${'$'}{System.currentTimeMillis()}.img")
-            val copied = try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    cacheFile.outputStream().use { input.copyTo(it) }
-                } != null && cacheFile.length() > 0
-            } catch (t: Throwable) {
-                false
+            val f = File(c.cacheDir, "pick_${System.currentTimeMillis()}.jpg")
+            c.contentResolver.openInputStream(uri)?.use { input ->
+                f.outputStream().use { input.copyTo(it) }
+            } ?: return null
+            if (f.length() == 0L) { f.delete(); null } else f
+        } catch (e: Exception) {
+            Log.w(TAG, "copy failed", e)
+            null
+        }
+    }
+
+    /** Декодирует файл с учётом поворота EXIF и уменьшением до MAX_DIM. */
+    fun decodeDownscaled(file: File): android.graphics.Bitmap? {
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            var sample = 1
+            var w = opts.outWidth
+            var h = opts.outHeight
+            while (w > MAX_DIM || h > MAX_DIM) {
+                sample *= 2
+                w /= 2
+                h /= 2
             }
-            val bmp: Bitmap? = if (copied) {
-                decodeFileScaled(cacheFile, maxSide)
-            } else {
-                decodeUriDirect(context, uri, maxSide)
-            }
-            cacheFile.delete()
+            val o2 = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = BitmapFactory.decodeFile(file.absolutePath, o2) ?: return null
+            bmp = applyExif(file.absolutePath, bmp)
             bmp
-        } catch (t: Throwable) {
-            null
-        }
-    }
-
-    /** Декодирование из файла по размеру с запасными вариантами. */
-    private fun decodeFileScaled(file: File, maxSide: Int): Bitmap? {
-        // 1) с масштабированием по заранее прочитанным границам
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val raw = BitmapFactory.decodeFile(file.absolutePath, opts)
-            if (raw != null) return finish(raw, file.absolutePath, maxSide)
-        }
-        // 2) декодирование целиком (может упасть по памяти — ловим)
-        return try {
-            val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
-            finish(raw, file.absolutePath, maxSide)
         } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "OOM decode", e)
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "decode failed", e)
             null
         }
     }
 
-    /** Запасной путь: декодирование напрямую из контент-URI. */
-    private fun decodeUriDirect(context: Context, uri: Uri, maxSide: Int): Bitmap? {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        try {
-            resolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
+    private fun applyExif(path: String, bmp: Bitmap): Bitmap {
+        return try {
+            val exif = ExifInterface(path)
+            val rot = when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
             }
-        } catch (t: Throwable) { }
-        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            try {
-                val raw = resolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, opts)
-                }
-                if (raw != null) return finish(raw, null, maxSide)
-            } catch (t: Throwable) { }
-        }
-        // последний вариант: файловый дескриптор
-        return try {
-            val fd = resolver.openFileDescriptor(uri, "r") ?: return null
-            val bmp = BitmapFactory.decodeFileDescriptor(fd.fileDescriptor)
-            fd.close()
-            bmp?.let { finish(it, null, maxSide) }
-        } catch (t: Throwable) {
-            null
-        }
-    }
-
-    /** Поворот по EXIF и финальное масштабирование до maxSide. */
-    private fun finish(bitmap: Bitmap, filePath: String?, maxSide: Int): Bitmap {
-        val rotated = try {
-            rotate(bitmap, rotationForFile(filePath).toFloat())
-        } catch (t: Throwable) {
-            bitmap
-        }
-        return downscale(rotated, maxSide)
-    }
-
-    private fun rotationForFile(filePath: String?): Int {
-        if (filePath == null) return 0
-        return try {
-            when (ExifInterface(filePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
-        } catch (t: Throwable) {
-            0
-        }
-    }
-
-    fun rotate(bitmap: Bitmap, degrees: Float): Bitmap {
-        if (degrees % 360f == 0f) return bitmap
-        val m = Matrix().apply { postRotate(degrees) }
-        return try {
-            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, m, true)
+            if (rot != 0f) {
+                val m = Matrix().apply { postRotate(rot) }
+                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            } else bmp
         } catch (e: Exception) {
-            bitmap
+            bmp
         }
     }
 
-    fun downscale(bitmap: Bitmap, maxSide: Int): Bitmap {
-        val max = maxOf(bitmap.width, bitmap.height)
-        if (max <= maxSide) return bitmap
-        val k = maxSide.toFloat() / max
-        return Bitmap.createScaledBitmap(
-            bitmap,
-            (bitmap.width * k).toInt().coerceAtLeast(1),
-            (bitmap.height * k).toInt().coerceAtLeast(1),
-            true
-        )
-    }
-
-    fun crop(bitmap: Bitmap, rect: android.graphics.Rect): Bitmap {
-        val l = rect.left.coerceIn(0, bitmap.width - 1)
-        val t = rect.top.coerceIn(0, bitmap.height - 1)
-        val r = rect.right.coerceIn(l + 1, bitmap.width)
-        val b = rect.bottom.coerceIn(t + 1, bitmap.height)
-        return try {
-            Bitmap.createBitmap(bitmap, l, t, r - l, b - t)
-        } catch (e: Exception) {
-            bitmap
-        }
+    /** Обрезка прямоугольником (координаты в пикселях исходного bitmap). */
+    fun cropBitmap(src: Bitmap, rect: android.graphics.Rect): Bitmap {
+        val l = rect.left.coerceIn(0, src.width - 1)
+        val t = rect.top.coerceIn(0, src.height - 1)
+        val r = rect.right.coerceIn(l + 1, src.width)
+        val b = rect.bottom.coerceIn(t + 1, src.height)
+        return Bitmap.createBitmap(src, l, t, r - l, b - t)
     }
 }
